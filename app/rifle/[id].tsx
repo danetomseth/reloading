@@ -1,14 +1,17 @@
 import { useCallback, useMemo, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack, useFocusEffect } from 'expo-router';
 import { db, supabase, Rifle, Load, Session, uid } from '../../lib/supabase';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { C, Type, commonStyles, statusColor } from '../../lib/theme';
+import { C, F, Type, commonStyles, statusColor } from '../../lib/theme';
 import { Button, EmptyState, HeaderButton, InputItem, Item, NotesInput, Section, Segment, Table } from '../../components/Form';
 import { BarList, ChartPoint, ColumnChart, LineChart } from '../../components/Chart';
 import { assignCodes, belongsTo, cleanCode, parseLoadId } from '../../lib/loadIds';
 import { headline, loadMoa, monthlyTotals, recipe, shortDate } from '../../lib/metrics';
 import { num } from '../../lib/ballisticProfile';
+import { chooseSource, pickPhoto } from '../../lib/photos';
+import { clearRiflePhoto, dropRiflePhoto, setRiflePhoto, useRiflePhoto } from '../../lib/riflePhotos';
 
 const MIGRATION_HINT = '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor, then try again.';
 
@@ -58,11 +61,48 @@ export default function RifleScreen() {
     );
   }
   if (!rifle) return <EmptyState icon="alert-circle-outline" title="Rifle not found" />;
-  return <RifleView rifle={rifle} rifles={rifles} loads={loads} sessions={sessions} onEdit={() => setEditing(true)} />;
+  return <RifleView rifle={rifle} rifles={rifles} loads={loads} sessions={sessions} onEdit={() => setEditing(true)} onChanged={refresh} />;
 }
 
-function RifleView({ rifle, rifles, loads, sessions, onEdit }: {
-  rifle: Rifle; rifles: Rifle[]; loads: Load[]; sessions: Session[]; onEdit: () => void;
+// Photo at the top of the rifle page: tap to change or remove it.
+function RiflePhoto({ rifle, onChanged }: { rifle: Rifle; onChanged: () => void }) {
+  const uri = useRiflePhoto(rifle.photo, 'full');
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    setBusy(true);
+    const err = await clearRiflePhoto(rifle);
+    setBusy(false);
+    if (err) Alert.alert('Photo not removed', err); else onChanged();
+  };
+  const change = async () => {
+    const source = await chooseSource(rifle.photo ? { label: 'Remove photo', destructive: true, onPress: remove } : undefined);
+    if (!source) return;
+    const picked = await pickPhoto(source);
+    if (!picked) return;
+    setBusy(true);
+    const err = await setRiflePhoto(rifle, picked);
+    setBusy(false);
+    if (err) Alert.alert('Photo not saved', err); else onChanged();
+  };
+  if (!rifle.photo && !busy) {
+    return (
+      <TouchableOpacity style={st.addPhoto} activeOpacity={0.7} onPress={change}>
+        <Ionicons name="camera-outline" size={20} color={C.accent} />
+        <Text style={st.addPhotoText}>Add a photo</Text>
+      </TouchableOpacity>
+    );
+  }
+  return (
+    <TouchableOpacity activeOpacity={0.85} onPress={change} disabled={busy} style={st.hero}>
+      {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
+      {(busy || !uri) && <View style={st.heroBusy}><ActivityIndicator color={C.accent} /></View>}
+      <View style={st.heroBadge}><Ionicons name="camera" size={15} color="#fff" /></View>
+    </TouchableOpacity>
+  );
+}
+
+function RifleView({ rifle, rifles, loads, sessions, onEdit, onChanged }: {
+  rifle: Rifle; rifles: Rifle[]; loads: Load[]; sessions: Session[]; onEdit: () => void; onChanged: () => void;
 }) {
   const router = useRouter();
   const go = (path: string) => router.push(path as any);
@@ -105,6 +145,7 @@ function RifleView({ rifle, rifles, loads, sessions, onEdit }: {
     <>
       <Stack.Screen options={{ title: rifle.name, headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
       <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+        <RiflePhoto rifle={rifle} onChanged={onChanged} />
         <Section style={{ marginTop: 0 }}>
           {facts.map(([k, v]) => <Item key={k} label={k} value={v} />)}
         </Section>
@@ -212,7 +253,11 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
 
   const del = () => Alert.alert('Delete rifle', 'Its loads and sessions stay, but lose their rifle link.', [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: async () => { await db.rifles.delete(form.id!); onDeleted(); } },
+    { text: 'Delete', style: 'destructive', onPress: async () => {
+      const { error } = await db.rifles.delete(form.id!);
+      if (!error) dropRiflePhoto(initial.photo);
+      onDeleted();
+    } },
   ]);
 
   return (
@@ -258,5 +303,10 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
 }
 
 const st = StyleSheet.create({
-  segWrap: { marginTop: 12 },
+  segWrap:      { marginTop: 12 },
+  hero:         { width: '100%', aspectRatio: 16 / 10, borderRadius: 14, overflow: 'hidden', backgroundColor: C.card, marginBottom: 14 },
+  heroBusy:     { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000040' },
+  heroBadge:    { position: 'absolute', right: 10, bottom: 10, width: 30, height: 30, borderRadius: 15, backgroundColor: '#00000080', alignItems: 'center', justifyContent: 'center' },
+  addPhoto:     { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 14 },
+  addPhotoText: { fontFamily: F.semibold, fontSize: 16, color: C.accent },
 });

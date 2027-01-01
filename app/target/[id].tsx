@@ -76,6 +76,14 @@ export default function TargetScreen() {
     <>
       <Stack.Screen options={{ title: 'Plot a group', headerRight: () => <HeaderButton label="Save" disabled={saving || !stats || stats.n < 2} onPress={save} /> }} />
       <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+        <TouchableOpacity style={st.photoRow} activeOpacity={0.7} onPress={() => router.replace(`/measure/${load.id}` as any)}>
+          <Ionicons name="scan-outline" size={20} color={C.accent} />
+          <View style={{ flex: 1 }}>
+            <Text style={st.photoTitle}>Measure from a photo instead</Text>
+            <Text style={Type.caption}>Finds every hole on a 1" grid target automatically.</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={C.muted} />
+        </TouchableOpacity>
         <Text style={[Type.sub, { marginBottom: 12 }]}>
           {`${load.load_id || 'Load'}: tap each bullet hole where it hit. The orange cross is your aim point.`}
         </Text>
@@ -127,4 +135,6 @@ const st = StyleSheet.create({
   action:     { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionText: { color: C.accent, fontSize: 15, fontFamily: F.semibold },
   count:      { fontFamily: F.regular, marginLeft: 'auto', color: C.textSoft, fontSize: 14, fontVariant: ['tabular-nums'] },
+  photoRow:   { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14 },
+  photoTitle: { fontFamily: F.semibold, fontSize: 16, color: C.text },
 });

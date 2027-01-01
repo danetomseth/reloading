@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { C, F } from '../lib/theme';
 import { Shot, groupStats } from '../lib/groups';
 
-function Line({ x1, y1, x2, y2, color, th = 1.5 }: { x1: number; y1: number; x2: number; y2: number; color: string; th?: number }) {
+export function Line({ x1, y1, x2, y2, color, th = 1.5 }: { x1: number; y1: number; x2: number; y2: number; color: string; th?: number }) {
   const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
   if (len < 0.5) return null;
   return (

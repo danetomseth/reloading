@@ -33,6 +33,7 @@ export type Rifle = {
   notes: string;
   code?: string;        // short prefix for load IDs, e.g. "25CM" → 25CM-001
   zero_range?: string;  // yards
+  photo?: string | null; // storage path in the rifle-photos bucket (lib/riflePhotos.ts)
   created_at?: string;
   updated_at?: string;
 };
@@ -74,6 +75,32 @@ export type Load = {
   case_trimmed: number;
   chrono_sessions: string;
   ladder?: string;
+  notes: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+// A row of published load data (lib/loadData.ts), copied by the user from
+// the powder or bullet maker's current source. Text fields like the forms.
+export type PublishedLoad = {
+  id: string;
+  cartridge: string;
+  bullet: string;
+  bullet_wt: string;
+  powder: string;
+  start_gr: string;
+  start_fps: string;
+  max_gr: string;
+  max_fps: string;
+  compressed: boolean;
+  coal: string;        // cartridge overall length the data was tested at
+  trim_to: string;
+  barrel_in: string;   // test barrel length
+  primer: string;
+  brass: string;
+  source: string;      // e.g. "Hodgdon", "Hornady Handbook"
+  page: string;        // edition and page, or the web page
+  checked_on: string;  // when it was read from the source (YYYY-MM-DD)
   notes: string;
   created_at?: string;
   updated_at?: string;
@@ -135,6 +162,12 @@ export const db = {
     upsert: (s: Partial<Session>) => supabase.from('sessions').upsert(s),
     update: (id: string, patch: Partial<Session>) => supabase.from('sessions').update(patch).eq('id', id),
     delete: (id: string) => supabase.from('sessions').delete().eq('id', id),
+  },
+  loadData: {
+    getAll: () => supabase.from('load_data').select('*').order('cartridge', { ascending: true }),
+    get: (id: string) => supabase.from('load_data').select('*').eq('id', id).single(),
+    upsert: (r: Partial<PublishedLoad>) => supabase.from('load_data').upsert(r),
+    delete: (id: string) => supabase.from('load_data').delete().eq('id', id),
   },
   groups: {
     getAll: () => supabase.from('groups').select('*').order('created_at', { ascending: false }),

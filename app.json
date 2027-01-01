@@ -34,6 +34,22 @@
           "resizeMode": "contain",
           "backgroundColor": "#0a0f1a"
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "LRS Tracker uses your photos for rifle pictures and to measure groups on target photos.",
+          "cameraPermission": "LRS Tracker uses the camera to photograph rifles and targets so it can measure your groups.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [],
+          "bluetoothAlwaysPermission": "LRS Tracker connects to your Kestrel and other shooting gear over Bluetooth to read weather and ranges."
+        }
       ]
     ],
     "experiments": {
