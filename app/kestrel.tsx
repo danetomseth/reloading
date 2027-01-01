@@ -6,8 +6,8 @@ import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { C, F, Type, commonStyles } from '../lib/theme';
 import { Button, Disclosure, InputItem, Item, Note, Section } from '../components/Form';
-import { BLE_NEEDS_BUILD, Seen, bleAvailable, bleReady, scanDevices, shortUuid } from '../lib/ble';
-import { connectKestrel, disconnectKestrel, forgetKestrel, isFresh, looksLikeKestrel, teachKestrel, useKestrel } from '../lib/kestrel';
+import { BLE_NEEDS_BUILD, Seen, bleAvailable, bleReady, scanDevices, shortUuid, systemConnected } from '../lib/ble';
+import { KESTREL_SERVICE, connectKestrel, disconnectKestrel, forgetKestrel, isFresh, looksLikeKestrel, teachKestrel, useKestrel } from '../lib/kestrel';
 import { QUANTITIES, Quantity, describeField } from '../lib/kestrelDecode';
 import { num } from '../lib/ballisticProfile';
 import { fmtKestrel } from '../components/Kestrel';
@@ -36,9 +36,11 @@ export default function KestrelScreen() {
   const pick = async () => {
     const err = await bleReady();
     if (err) { Alert.alert('Bluetooth', err); return; }
-    setNearby([]);
     setPicking(true);
     stopScan.current?.();
+    // devices already connected to the phone don't show up in a scan
+    const linked = await systemConnected([KESTREL_SERVICE]);
+    setNearby(linked.map(d => ({ ...d, name: d.name ?? 'Connected device' })));
     stopScan.current = scanDevices(
       d => { if (d.name) setNearby(p => (p.some(x => x.id === d.id) ? p : [...p, d].sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999)))); },
       msg => Alert.alert('Bluetooth', msg),
@@ -108,11 +110,12 @@ export default function KestrelScreen() {
 
         {!connected && available && (
           <Section title="Pick it from nearby devices" action={picking ? undefined : 'Scan'} onAction={pick}
-            footer={picking ? 'Scanning for 15 seconds…' : 'If it isn’t found automatically, scan and tap your Kestrel.'}>
+            footer={picking ? 'Scanning for 15 seconds…' : 'If it isn’t found automatically, scan and tap your Kestrel. Devices already connected to this phone are listed first.'}>
             {nearby.length === 0
               ? <Item label={picking ? 'Looking…' : 'Tap Scan to list nearby Bluetooth devices'} />
               : nearby.map(d => (
-                <Item key={d.id} label={d.name ?? 'Unnamed'} sub={looksLikeKestrel(d.name, d.services) ? 'Looks like a Kestrel' : undefined}
+                <Item key={d.id} label={d.name ?? 'Unnamed'}
+                  sub={[looksLikeKestrel(d.name, d.services) && 'Looks like a Kestrel', d.connected && 'Connected to this phone'].filter(Boolean).join(' · ') || undefined}
                   value={d.rssi != null ? `${d.rssi} dBm` : ''} onPress={() => choose(d)} />
               ))}
           </Section>

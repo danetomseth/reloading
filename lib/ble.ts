@@ -91,7 +91,26 @@ export const uuidName = (u: string): string | undefined => NAMES[shortUuid(u)];
 export const isHousekeeping = (serviceUuid: string) => ['1800', '1801', '180A', '180F'].includes(shortUuid(serviceUuid));
 
 // ── scanning ────────────────────────────────────────────────────────────────
-export type Seen = { id: string; name: string | null; rssi: number | null; services: string[]; mfg: string | null };
+export type Seen = { id: string; name: string | null; rssi: number | null; services: string[]; mfg: string | null; connected?: boolean };
+
+// A device that is already connected to the phone (through iOS Settings or
+// another app, such as Kestrel LiNK) usually stops advertising, so a scan
+// can't see it. iOS only lists such devices by the services they offer, so
+// ask for the common ones most devices have as well as any given.
+const SYSTEM_SERVICES = ['0000180a-0000-1000-8000-00805f9b34fb', '0000180f-0000-1000-8000-00805f9b34fb', '00001800-0000-1000-8000-00805f9b34fb'];
+export async function systemConnected(extra: string[] = []): Promise<Seen[]> {
+  const m = bleManager();
+  if (!m) return [];
+  const found = new Map<string, Seen>();
+  for (const services of [[...extra, ...SYSTEM_SERVICES], ...extra.map(e => [e]), ...SYSTEM_SERVICES.map(e => [e])]) {
+    try {
+      for (const d of await m.connectedDevices(services)) {
+        if (!found.has(d.id)) found.set(d.id, { id: d.id, name: d.name ?? d.localName ?? null, rssi: null, services: d.serviceUUIDs ?? [], mfg: null, connected: true });
+      }
+    } catch { /* not supported or Bluetooth off */ }
+  }
+  return [...found.values()];
+}
 
 // Report nearby devices until the returned stop function is called.
 export function scanDevices(onSeen: (d: Seen) => void, onError: (msg: string) => void): () => void {
