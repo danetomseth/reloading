@@ -58,7 +58,14 @@ export default function SessionScreen() {
       } else {
         const data = await cachedGet<Session>('sessions', db.sessions.get(id), id);
         if (data && alive) {
-          setForm(data);
+          // A saved density altitude that matches what the conditions give was
+          // calculated, so clear it and keep it live; anything else (Kestrel
+          // or typed) stays as entered.
+          const saved = num(data.density_alt ?? '');
+          const calc = (data.temp || data.pressure || data.altitude)
+            ? densityAltitude(atmoFromText({ temp: data.temp, pressure: data.pressure, humidity: data.humidity, altitude: data.altitude }).atmo)
+            : null;
+          setForm(saved != null && calc != null && Math.abs(saved - calc) <= 5 ? { ...data, density_alt: '' } : data);
           try { setRanges(data.ranges ? JSON.parse(data.ranges) : []); } catch { /* keep empty */ }
         }
       }
@@ -74,7 +81,10 @@ export default function SessionScreen() {
   const air = useMemo(() => (form.temp || form.pressure || form.altitude)
     ? atmoFromText({ temp: form.temp, pressure: form.pressure, humidity: form.humidity, altitude: form.altitude })
     : null, [form.temp, form.pressure, form.humidity, form.altitude]);
-  const da = air ? Math.round(densityAltitude(air.atmo)) : null;
+  const calcDa = air ? Math.round(densityAltitude(air.atmo)) : null;
+  // an entered (or Kestrel) density altitude wins over the calculated one
+  const enteredDa = num((form.density_alt || '').replace(/,/g, ''));
+  const da = enteredDa != null ? Math.round(enteredDa) : calcDa;
 
   const addRange = () => setRanges(p => [...p, { id: uid(), range: '', calc_drop: '', obs_drop: '', wind: '', windage_hold: '' }]);
   const updRange = (rid: string, k: keyof RangeRow, v: string) => setRanges(p => p.map(r => r.id === rid ? { ...r, [k]: v } : r));
@@ -120,9 +130,13 @@ export default function SessionScreen() {
   const both = ranges
     .map(r => ({ x: num(r.range), calc: num(r.calc_drop), obs: num(r.obs_drop) }))
     .filter((p): p is { x: number; calc: number; obs: number } => p.x != null && p.calc != null && p.obs != null);
-  const condFooter = da != null
-    ? `Density altitude ${withCommas(da)} ft, calculated.${air?.note ? ` ${air.note}` : ''}`
-    : 'Use station pressure (the Kestrel "station" reading), not barometric.';
+  const condFooter = enteredDa != null
+    ? (calcDa != null && Math.abs(calcDa - enteredDa) > 100
+      ? `Density altitude entered. These conditions calculate to ${withCommas(calcDa)} ft.`
+      : 'Density altitude entered. Clear it to use the calculated value.')
+    : calcDa != null
+      ? `Density altitude calculated from the conditions above. Altitude is only needed without a station pressure.${air?.note ? ` ${air.note}` : ''}`
+      : 'Use station pressure (the Kestrel "station" reading), not barometric. Density altitude fills in from the conditions, or enter it.';
 
   return (
     <>
@@ -162,9 +176,11 @@ export default function SessionScreen() {
           <InputItem label="Temperature" value={form.temp || ''} onChange={f('temp')} unit="°F" keyboard="numbers-and-punctuation" />
           <InputItem label="Humidity" value={form.humidity || ''} onChange={f('humidity')} unit="%" keyboard="number-pad" />
           <InputItem label="Station pressure" value={form.pressure || ''} onChange={f('pressure')} unit="inHg" />
-          <InputItem label="Altitude" value={form.altitude || ''} onChange={f('altitude')} unit="ft" keyboard="number-pad" />
+          <InputItem label="Density altitude" value={form.density_alt || ''} onChange={f('density_alt')} unit="ft"
+            placeholder={calcDa != null ? withCommas(calcDa) : '—'} keyboard="numbers-and-punctuation" />
           <InputItem label="Wind" value={form.wind_speed || ''} onChange={f('wind_speed')} unit="mph" />
           <InputItem label="Wind from" value={form.wind_dir || ''} onChange={f('wind_dir')} placeholder="3 o'clock" keyboard="default" />
+          <InputItem label="Altitude" value={form.altitude || ''} onChange={f('altitude')} unit="ft" placeholder="optional" keyboard="number-pad" />
         </Section>
         <KestrelFill fields={['temp', 'pressure', 'humidity', 'wind', 'da']} onFill={v => setForm(p => ({
           ...p,
