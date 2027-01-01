@@ -27,6 +27,9 @@ export type Load = {
   legacy_ids?: string;  // JSON array of earlier IDs (old load_id / lot number)
   rifle_id?: string;    // rifles.id — the reliable link; `rifle` (name) kept for display
   ballistics?: string;  // JSON BallisticProfile (lib/ballisticProfile.ts)
+  kind?: string | null; // 'factory' for store-bought ammo; empty or null for a handload
+  maker?: string;       // factory ammo: manufacturer, e.g. "Hornady"
+  product?: string;     // factory ammo: product line, e.g. "Precision Hunter"
   date: string;
   rifle: string;
   caliber: string;

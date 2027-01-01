@@ -45,7 +45,7 @@ export default function Reloads() {
 
   const filteredLoads = useMemo(() => loads
     .filter(l => !sel || belongsTo(l, sel))
-    .filter(l => !q || [...allIds(l), l.rifle, l.bullet, l.powder, l.status].some(v => (v || '').toLowerCase().includes(q))),
+    .filter(l => !q || [...allIds(l), l.rifle, l.bullet, l.powder, l.status, l.maker, l.product, l.kind === 'factory' ? 'factory' : ''].some(v => (v || '').toLowerCase().includes(q))),
   [loads, sel, q]);
 
   // one section per rifle, newest load first; loads without a rifle come last
@@ -111,7 +111,7 @@ export default function Reloads() {
               <EmptyState
                 icon="layers-outline"
                 title={filter ? 'No matches' : sel ? `No loads for ${sel.name} yet` : 'No loads yet'}
-                body={filter ? 'Search covers current and old IDs, bullets, powders and status.' : 'Each load gets an ID from its rifle, like 25CM-001.'}
+                body={filter ? 'Search covers current and old IDs, bullets, powders, ammo makers and status.' : 'Each load gets an ID from its rifle, like 25CM-001.'}
                 action={filter ? undefined : 'New load'} onAction={() => go(newPath)}
               />
             ) : sections.map((sec, i) => (

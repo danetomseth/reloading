@@ -29,9 +29,10 @@ import { toast } from '../../components/Toast';
 import { LineChart } from '../../components/Chart';
 import { PublishedCard } from '../../components/LoadDataCard';
 import { findPublished, ladderPlan as publishedLadderPlan, loadCartridge } from '../../lib/loadData';
-import { CASE_PREP, LadderStep, ladderSteps, loadMoa, longDate, shortDate } from '../../lib/metrics';
+import { CASE_PREP, LadderStep, factoryName, isFactory, ladderSteps, loadMoa, longDate, shortDate } from '../../lib/metrics';
 
 const MIGRATION_HINT = '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor, then try again.';
+const FACTORY_HINT = '\n\nFactory ammo needs supabase-migration-factory-ammo.sql. Run it in the Supabase SQL editor, then try again.';
 const STATUSES = ['testing', 'promising', 'proven', 'retired'] as const;
 type Status = typeof STATUSES[number];
 const CSV_TYPES = ['text/csv', 'text/comma-separated-values', 'public.comma-separated-values', '*/*'];
@@ -70,9 +71,11 @@ const COPY_FIELDS: (keyof Load)[] = [
   'trim_len', 'overall_coal', 'headspace_coal', 'max_overall_coal', 'max_headspace_coal', 'neck_tension',
   'tumbled', 'ultrasonic', 'fl_sized', 'neck_sized', 'case_trimmed',
 ];
+// factory ammo carries its maker and product line instead
+const FACTORY_COPY: (keyof Load)[] = ['kind', 'maker', 'product', 'caliber', 'bullet', 'bullet_wt', 'bullet_bc'];
 
 function duplicateOf(src: Load): Partial<Load> {
-  const d: Partial<Load> = { ...emptyLoad(), ...Object.fromEntries(COPY_FIELDS.map(k => [k, src[k]])) };
+  const d: Partial<Load> = { ...emptyLoad(), ...Object.fromEntries((isFactory(src) ? FACTORY_COPY : COPY_FIELDS).map(k => [k, src[k]])) };
   if (/\d\s*[-–]\s*\d/.test(src.charge || '')) d.charge = ''; // a ladder range isn't a recipe
   d.rifle = src.rifle;
   d.rifle_id = src.rifle_id;
@@ -105,7 +108,7 @@ function spreadTicks<P extends { x: number }>(pts: P[], label: (p: P) => string,
 }
 
 export default function LoadScreen() {
-  const params = useLocalSearchParams<{ id: string; rifle?: string; from?: string; edit?: string }>();
+  const params = useLocalSearchParams<{ id: string; rifle?: string; from?: string; edit?: string; kind?: string }>();
   const id = params.id;
   const isNew = id === 'new';
   const router = useRouter();
@@ -135,6 +138,7 @@ export default function LoadScreen() {
         drafted.current = true;
         const src = params.from ? ls.find(x => x.id === params.from) : undefined;
         let d = src ? duplicateOf(src) : emptyLoad();
+        if (!src && params.kind === 'factory') d = { ...d, kind: 'factory', maker: '', product: '' };
         const last = await AsyncStorage.getItem(LAST_RIFLE_KEY).catch(() => null);
         const pick = rs.find(x => x.id === params.rifle)
           ?? (src ? rifleOf(src, rs) : undefined)
@@ -150,7 +154,7 @@ export default function LoadScreen() {
       setLoad(await cachedGet<Load>('loads', db.loads.get(id), id));
     }
     setLoading(false);
-  }, [id, isNew, params.rifle, params.from]);
+  }, [id, isNew, params.rifle, params.from, params.kind]);
 
   useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
 
@@ -193,7 +197,8 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
   const [statusOpen, setStatusOpen] = useState(false);
 
   const rifle = rifleOf(load, rifles);
-  const pubMatch = findPublished(load, rifle, published)[0];
+  const factory = isFactory(load);
+  const pubMatch = factory ? undefined : findPublished(load, rifle, published)[0];
   const cs = chronoRows(load);
   const ladder = ladderSteps(load);
   const prev = previousIds(load);
@@ -212,7 +217,14 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
     : [];
 
   const fires = load.brass_fires === '0' ? 'new' : load.brass_fires ? `${load.brass_fires}× fired` : '';
-  const recipeRows = ([
+  const recipeRows = ((factory ? [
+    ['Maker', load.maker],
+    ['Product', load.product],
+    ['Bullet', [load.bullet, load.bullet_wt ? `${load.bullet_wt} gr` : ''].filter(Boolean).join(' · ')],
+    ['BC (G1)', load.bullet_bc],
+    ['Caliber', load.caliber],
+    ['Lot number', load.lot_number],
+  ] : [
     ['Bullet', [load.bullet, load.bullet_wt ? `${load.bullet_wt} gr` : ''].filter(Boolean).join(' · ')],
     ['Powder', [load.powder, load.charge ? `${load.charge} gr` : ''].filter(Boolean).join(' · ')],
     ['Primer', load.primer],
@@ -223,7 +235,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
     ['Neck tension', load.neck_tension],
     ['Case prep', CASE_PREP.filter(([k]) => !!load[k]).map(([, l]) => l).join(', ')],
     ['BC (G1)', load.bullet_bc],
-  ] as [string, string | undefined][]).filter((r): r is [string, string] => !!r[1]);
+  ]) as [string, string | undefined][]).filter((r): r is [string, string] => !!r[1]);
 
   const hasStats = !!(load.velocity || load.sd || load.es || load.group_size);
   const plotted: PlottedGroup[] = readProfile(load, rifle).groups ?? [];
@@ -280,15 +292,27 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
       <Page>
         <View style={st.hero}>
           <View style={st.heroRow}>
-            <TouchableOpacity style={st.statusBtn} onPress={() => setStatusOpen(true)} activeOpacity={0.6} hitSlop={HIT}
-              accessibilityRole="button" accessibilityLabel={`Status: ${load.status || 'testing'}. Tap to change`}>
-              <Badge label={cap(load.status || 'testing')} color={statusColor(load.status)} />
-              <Ionicons name="chevron-down" size={14} color={C.textSoft} />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity style={st.statusBtn} onPress={() => setStatusOpen(true)} activeOpacity={0.6} hitSlop={HIT}
+                accessibilityRole="button" accessibilityLabel={`Status: ${load.status || 'testing'}. Tap to change`}>
+                <Badge label={cap(load.status || 'testing')} color={statusColor(load.status)} />
+                <Ionicons name="chevron-down" size={14} color={C.textSoft} />
+              </TouchableOpacity>
+              {factory ? <Badge label="Factory" color={C.blue} /> : null}
+            </View>
             {load.date ? <Text style={Type.caption}>{longDate(load.date)}</Text> : null}
           </View>
-          <Text style={st.heroTitle}>{bulletLine || 'No bullet yet'}</Text>
-          {powderLine ? <Text style={st.heroSub}>{powderLine}</Text> : null}
+          {factory ? (
+            <>
+              <Text style={st.heroTitle}>{factoryName(load) || bulletLine || 'Factory ammo'}</Text>
+              {factoryName(load) && bulletLine ? <Text style={st.heroSub}>{bulletLine}</Text> : null}
+            </>
+          ) : (
+            <>
+              <Text style={st.heroTitle}>{bulletLine || 'No bullet yet'}</Text>
+              {powderLine ? <Text style={st.heroSub}>{powderLine}</Text> : null}
+            </>
+          )}
           <TouchableOpacity style={st.heroRifleRow} disabled={!rifle} onPress={() => rifle && go(`/rifle/${rifle.id}`)} activeOpacity={0.6}>
             <Text style={st.heroRifle} numberOfLines={1}>{rifle?.name ?? (load.rifle || 'No rifle')}</Text>
             {rifle ? <Ionicons name="chevron-forward" size={14} color={C.accent} /> : null}
@@ -319,7 +343,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
         ]} />
 
         {recipeRows.length > 0 && (
-          <Section title="Recipe">
+          <Section title={factory ? 'Ammo' : 'Recipe'}>
             {recipeRows.map(([k, v]) => <Fact key={k} label={k} value={v} />)}
           </Section>
         )}
@@ -403,7 +427,8 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
               onPress={() => router.navigate(`/range?rifle=${rifle.id}&load=${load.id}&t=${Date.now()}` as any)} />
           ) : null}
           <Item icon="calculator-outline" tint={C.blue} label="Open in the solver" onPress={() => go(`/solver?load=${load.id}${rifle ? `&rifle=${rifle.id}` : ''}`)} />
-          <Item icon="copy-outline" tint={C.accent} label="Duplicate as a new load" sub="Copies the recipe and case prep, not the results" onPress={() => go(`/load/new?from=${load.id}`)} />
+          <Item icon="copy-outline" tint={C.accent} label={factory ? 'Duplicate as new ammo' : 'Duplicate as a new load'}
+            sub={factory ? 'Copies the ammo details, not the results. Handy for a new lot.' : 'Copies the recipe and case prep, not the results'} onPress={() => go(`/load/new?from=${load.id}`)} />
         </Section>
       </Page>
 
@@ -435,6 +460,16 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
 
   const f = (k: keyof Load, v: any) => setForm(p => ({ ...p, [k]: v }));
   const tf = (k: keyof Load) => (v: string) => f(k, v);
+  const factory = isFactory(form);
+  // handload or factory ammo; a handload only sends `kind` when it used to be
+  // factory, so handloads still save before the factory-ammo migration is run
+  const setKind = (v: 'handload' | 'factory') => setForm(p => {
+    const n: Partial<Load> = { ...p };
+    if (v === 'factory') n.kind = 'factory';
+    else if (initial.kind) n.kind = null;
+    else delete n.kind;
+    return n;
+  });
 
   // fill the ladder from a start charge, step and count
   const fillLadder = () => {
@@ -447,7 +482,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
   const rifle = rifles.find(r => r.id === form.rifle_id) ?? rifleOf(form, rifles);
   const prevIds = previousIds(form);
   const rec = useMemo(() => recommend(form, rifle, loads), [form, rifle, loads]);
-  const pub = useMemo(() => findPublished({ ...form, ladder: ladderOn ? JSON.stringify(ladder) : '' }, rifle, published)[0], [form, rifle, published, ladder, ladderOn]);
+  const pub = useMemo(() => factory ? undefined : findPublished({ ...form, ladder: ladderOn ? JSON.stringify(ladder) : '' }, rifle, published)[0], [form, rifle, published, ladder, ladderOn, factory]);
 
   // ladder from published start to max
   const planFromPublished = () => {
@@ -470,10 +505,11 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
 
   // published manual data for this cartridge + bullet weight, and the row for the chosen powder
   const manual = useMemo(() => {
+    if (factory) return null;
     const c = findCartridge(form.caliber, form.rifle, rifle?.caliber, rifle?.name);
     const b = c && findBullet(c, num(form.bullet_wt), form.bullet);
     return c && b ? { c, b, row: findRow(b, form.powder) } : null;
-  }, [form.caliber, form.rifle, form.bullet_wt, form.bullet, form.powder, rifle]);
+  }, [form.caliber, form.rifle, form.bullet_wt, form.bullet, form.powder, rifle, factory]);
 
   const fillCaseData = () => {
     if (!manual) return;
@@ -550,6 +586,11 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
       page.current?.scrollTo({ y: 0, animated: true });
       return;
     }
+    if (factory && !(form.maker?.trim() || form.product?.trim() || form.bullet?.trim())) {
+      toast('Add the maker or product first', 'warn');
+      page.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
     setSaving(true);
     const now = new Date().toISOString();
     const payload: Partial<Load> = {
@@ -557,7 +598,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
       rifle: rifle.name, rifle_id: rifle.id,
       load_id: form.load_id || nextLoadId(codes[rifle.id], loads),
       chrono_sessions: JSON.stringify(cs),
-      ladder: ladderOn ? JSON.stringify(ladder) : '',
+      ladder: ladderOn && !factory ? JSON.stringify(ladder) : '',
       updated_at: now, created_at: form.created_at || now,
     };
     let { error } = await db.loads.upsert(payload);
@@ -569,7 +610,9 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
     }
     if (error) {
       setSaving(false);
-      Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? MIGRATION_HINT : ''));
+      const hint = !/column/i.test(error.message) ? ''
+        : /\b(kind|maker|product)\b/.test(error.message) || factory ? FACTORY_HINT : MIGRATION_HINT;
+      Alert.alert('Save failed', error.message + hint);
       return;
     }
     // sync group memberships — only the groups whose membership changed
@@ -586,7 +629,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
     onSaved(payload.id!);
   };
 
-  const del = () => Alert.alert('Delete this load?', 'The load, its chrono sessions and its plotted groups are removed for good.', [
+  const del = () => Alert.alert(factory ? 'Delete this ammo?' : 'Delete this load?', `The ${factory ? 'ammo' : 'load'}, its chrono sessions and its plotted groups are removed for good.`, [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: async () => { await db.loads.delete(form.id!); toast('Load deleted', 'info'); onDeleted(); } },
   ]);
@@ -597,12 +640,12 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
   return (
     <>
       <Stack.Screen options={{
-        title: isNew ? 'New load' : 'Edit load',
+        title: factory ? (isNew ? 'New factory ammo' : 'Edit factory ammo') : isNew ? 'New load' : 'Edit load',
         headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={onCancel} />,
         headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
       }} />
       <Page ref={page} footer={
-        <Button label={isNew ? 'Save load' : 'Save changes'} onPress={save} loading={saving} style={{ marginTop: 0 }} />
+        <Button label={isNew ? (factory ? 'Save ammo' : 'Save load') : 'Save changes'} onPress={save} loading={saving} style={{ marginTop: 0 }} />
       }>
         <View style={st.idBox}>
           <View style={{ flex: 1 }}>
@@ -624,6 +667,15 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
           </Section>
         )}
 
+        <Section title="Ammo type" style={{ marginTop: 18 }} header={
+          <Segment
+            style={{ marginBottom: 0 }}
+            options={[{ value: 'handload', label: 'Handload' }, { value: 'factory', label: 'Factory ammo' }]}
+            value={factory ? 'factory' : 'handload'}
+            onChange={v => setKind(v as 'handload' | 'factory')}
+          />
+        } />
+
         <Section title="Status" style={{ marginTop: 18 }} header={
           <Segment
             style={{ marginBottom: 0 }}
@@ -633,6 +685,19 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
           />
         } />
 
+        {factory ? (
+          <Section title="Ammo" footer="Velocity is the box number until you chronograph it; a chrono import replaces it. BC is the G1 number from the box. The solver and the Range screen use both.">
+            <InputItem label="Maker" value={form.maker || ''} onChange={tf('maker')} placeholder="Hornady" keyboard="default" autoCapitalize="words" autoFocus={isNew} />
+            <InputItem label="Product" value={form.product || ''} onChange={tf('product')} placeholder="Precision Hunter" keyboard="default" autoCapitalize="words" />
+            <InputItem label="Bullet" value={form.bullet || ''} onChange={tf('bullet')} placeholder="ELD-X" keyboard="default" autoCapitalize="words" />
+            <InputItem label="Weight" value={form.bullet_wt || ''} onChange={tf('bullet_wt')} unit="gr" />
+            <InputItem label="BC (G1)" value={form.bullet_bc || ''} onChange={tf('bullet_bc')} placeholder="0.000" />
+            <InputItem label="Velocity" value={form.velocity || ''} onChange={tf('velocity')} unit="fps" />
+            <InputItem label="Caliber" value={form.caliber || ''} onChange={tf('caliber')} keyboard="default" />
+            <InputItem label="Lot number" value={form.lot_number || ''} onChange={tf('lot_number')} keyboard="default" autoCapitalize="characters" />
+          </Section>
+        ) : (
+          <>
         <Section title="Bullet" footer="BC is the G1 number from the bullet box. The solver and the Range screen use it.">
           <BulletLibrary
             caliber={form.caliber}
@@ -724,6 +789,8 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
           <InputItem label="Neck tension" value={form.neck_tension || ''} onChange={tf('neck_tension')} keyboard="default" />
           {CASE_PREP.map(([k, label]) => <ToggleItem key={k} label={label} value={!!form[k]} onChange={v => f(k, v ? 1 : 0)} />)}
         </Disclosure>
+          </>
+        )}
 
         {groups.length > 0 && (
           <Section title="Groups" footer="Groups collect loads you want to compare side by side." header={
@@ -744,13 +811,14 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
 
         <Disclosure title="Results" initiallyOpen={resultsFilled}
           summary={[form.velocity && `${form.velocity} fps`, form.sd && `SD ${form.sd}`].filter(Boolean).join(', ') || 'Velocity, SD, group'}>
-          <InputItem label="Velocity" value={form.velocity || ''} onChange={tf('velocity')} unit="fps" />
+          {!factory && <InputItem label="Velocity" value={form.velocity || ''} onChange={tf('velocity')} unit="fps" />}
           <InputItem label="SD" value={form.sd || ''} onChange={tf('sd')} unit="fps" />
           <InputItem label="ES" value={form.es || ''} onChange={tf('es')} unit="fps" />
           <InputItem label="Group size" value={form.group_size || ''} onChange={tf('group_size')} unit="in" />
           <InputItem label="Distance" value={form.distance || ''} onChange={tf('distance')} unit="yd" keyboard="number-pad" />
         </Disclosure>
 
+        {!factory && (
         <Disclosure title="Ladder test" initiallyOpen={ladderOn} plain summary={ladderOn ? `${ladder.length} charges` : 'Off'}>
           <View style={st.switchRow}>
             <Text style={Type.body}>Record a ladder</Text>
@@ -791,6 +859,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
             </>
           )}
         </Disclosure>
+        )}
 
         <Disclosure title={`Chrono sessions${cs.length ? ` (${cs.length})` : ''}`} initiallyOpen={cs.length > 0} plain summary={cs.length ? undefined : 'Import or add'}>
           <View style={st.csBtns}>
@@ -814,10 +883,10 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
         </Disclosure>
 
         <Section title="Notes">
-          <NotesInput value={form.notes || ''} onChange={tf('notes')} placeholder="Pressure signs, seating depth tests, what to try next" />
+          <NotesInput value={form.notes || ''} onChange={tf('notes')} placeholder={factory ? 'Where you bought it, price per box, how it shot' : 'Pressure signs, seating depth tests, what to try next'} />
         </Section>
 
-        {!isNew && <Button label="Delete load" kind="danger" onPress={del} style={{ marginTop: 28 }} />}
+        {!isNew && <Button label={factory ? 'Delete ammo' : 'Delete load'} kind="danger" onPress={del} style={{ marginTop: 28 }} />}
       </Page>
     </>
   );

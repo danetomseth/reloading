@@ -42,8 +42,9 @@ export function performance(l: Load): string {
 }
 
 export function recommend(draft: Partial<Load>, rifle: Rifle | undefined, loads: Load[]): Recommendation | null {
-  if (!rifle) return null;
-  const mine = loads.filter(l => l.id !== draft.id && belongsTo(l, rifle));
+  if (!rifle || draft.kind === 'factory') return null;
+  // factory ammo has no recipe to copy
+  const mine = loads.filter(l => l.id !== draft.id && l.kind !== 'factory' && belongsTo(l, rifle));
   if (mine.length === 0) return null;
 
   const out: Suggestion[] = [];
