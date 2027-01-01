@@ -1,24 +1,32 @@
-import { useCallback, useMemo, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, Switch, Share, TextInput } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { db, Load, Rifle } from '../../lib/supabase';
-import { cachedList } from '../../lib/cache';
-import { C, Type, commonStyles, F } from '../../lib/theme';
-import { Button, Chips, Disclosure, InputItem, Note, Section, Segment, useDebounced } from '../../components/Form';
-import { BarList, LineChart } from '../../components/Chart';
-import { Reticle, WindDial } from '../../components/Visuals';
-import { KestrelFill, kestrelText } from '../../components/Kestrel';
-import { belongsTo } from '../../lib/loadIds';
+// The full ballistic solver: dope table, range card, hit probability and
+// reticle holds for a saved load or for numbers typed by hand. Opened from
+// the Range tab (with its rifle and load) or from a load's page.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, Share, TextInput } from 'react-native';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { db, Load, Rifle } from '../lib/supabase';
+import { cachedList } from '../lib/cache';
+import { C, Type, commonStyles, F, R, alpha } from '../lib/theme';
+import { Button, Chips, Disclosure, InputItem, Note, Section, Segment, ToggleItem, useDebounced } from '../components/Form';
+import { Page } from '../components/Screen';
+import { RifleLoadSheet, loadTitle } from '../components/RifleLoadSheet';
+import { BarList, LineChart } from '../components/Chart';
+import { Reticle, WindDial } from '../components/Visuals';
+import { KestrelFill, kestrelText } from '../components/Kestrel';
+import { toast } from '../components/Toast';
+import { tick } from '../lib/feedback';
+import { belongsTo } from '../lib/loadIds';
 import {
   BallisticProfile, atmoFromText, bcWarning, effectiveMv, num, parseTwist, readProfile, rifleSetup, scopeUnit, writeProfile,
-} from '../../lib/ballisticProfile';
-import type { DragModelName } from '../../lib/ballistics/drag';
-import { densityAltitude } from '../../lib/ballistics/atmosphere';
-import { SolveInput, TrajectoryRow, solve } from '../../lib/ballistics/solver';
-import { AngleUnit, fromMil } from '../../lib/ballistics/truing';
-import { WezTarget, moverLeadMil, wezTable } from '../../lib/ballistics/wez';
-import { pooledPrecision, sigmaFromEs } from '../../lib/groups';
-import { loadMoa } from '../../lib/metrics';
+} from '../lib/ballisticProfile';
+import type { DragModelName } from '../lib/ballistics/drag';
+import { densityAltitude } from '../lib/ballistics/atmosphere';
+import { SolveInput, TrajectoryRow, solve } from '../lib/ballistics/solver';
+import { AngleUnit, fromMil } from '../lib/ballistics/truing';
+import { WezTarget, moverLeadMil, wezTable } from '../lib/ballistics/wez';
+import { pooledPrecision, sigmaFromEs } from '../lib/groups';
+import { loadMoa } from '../lib/metrics';
 
 type BulletText = { mv: string; bc: string; model: DragModelName; weight: string; diameter: string; length: string };
 type GunText = { sight: string; zero: string; twist: string };
@@ -68,8 +76,9 @@ function cardRows(input: SolveInput, ranges: number[]) {
   }));
 }
 
-export default function Ballistics() {
+export default function Solver() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ rifle?: string; load?: string }>();
   const [rifles,  setRifles]  = useState<Rifle[]>([]);
   const [loads,   setLoads]   = useState<Load[]>([]);
   const [rifleId, setRifleId] = useState('');
@@ -88,6 +97,8 @@ export default function Ballistics() {
   const [windCall, setWindCall] = useState('2');
   const [hold,    setHold]    = useState<'dial' | 'hold'>('dial');
   const [saving,  setSaving]  = useState(false);
+  const [picking, setPicking] = useState(false);
+  const opened = useRef(false);
 
   useFocusEffect(useCallback(() => {
     Promise.all([
@@ -97,11 +108,10 @@ export default function Ballistics() {
   }, []));
 
   const rifle = rifles.find(r => r.id === rifleId);
-  const rifleLoads = rifle ? loads.filter(l => belongsTo(l, rifle)) : [];
   const load = loads.find(l => l.id === loadId);
 
-  const pickLoad = (lid: string, r: Rifle | undefined = rifle) => {
-    const l = loads.find(x => x.id === lid);
+  const pickLoad = (lid: string, r: Rifle | undefined = rifle, all: Load[] = loads) => {
+    const l = all.find(x => x.id === lid);
     setLoadId(lid);
     if (!l) return;
     const p = readProfile(l, r);
@@ -113,18 +123,30 @@ export default function Ballistics() {
     });
   };
 
-  const pickRifle = (rid: string) => {
+  const pickRifle = (rid: string, preferLoad?: string, allRifles: Rifle[] = rifles, allLoads: Load[] = loads) => {
     setRifleId(rid);
     setLoadId('');
     setBase(null);
-    const r = rifles.find(x => x.id === rid);
+    const r = allRifles.find(x => x.id === rid);
     if (!r) return;
     const s = rifleSetup(r);
     setG({ sight: String(s.sightHeightIn), zero: String(s.zeroYd), twist: r.twist || '' });
     setUnit(scopeUnit(r));
-    const best = loads.filter(l => belongsTo(l, r)).sort((x, y) => (RANK[y.status] ?? 1) - (RANK[x.status] ?? 1))[0];
-    if (best && (RANK[best.status] ?? 0) >= 2) pickLoad(best.id, r);
+    const mine = allLoads.filter(l => belongsTo(l, r));
+    const wanted = preferLoad ? mine.find(l => l.id === preferLoad) : undefined;
+    const best = [...mine].sort((x, y) => (RANK[y.status] ?? 1) - (RANK[x.status] ?? 1))[0];
+    if (wanted) pickLoad(wanted.id, r, allLoads);
+    else if (best && (RANK[best.status] ?? 0) >= 2) pickLoad(best.id, r, allLoads);
   };
+
+  // opened from the Range tab or a load: start on that rifle and load
+  useEffect(() => {
+    if (opened.current || !rifles.length) return;
+    opened.current = true;
+    const l = params.load ? loads.find(x => x.id === params.load) : undefined;
+    const r = rifles.find(x => x.id === params.rifle) ?? (l ? rifles.find(x => belongsTo(l, x)) : undefined);
+    if (r) pickRifle(r.id, l?.id, rifles, loads);
+  }, [rifles, loads]);
 
   const d = useDebounced({ b, g, env, rng, useTruing, base }, 250);
 
@@ -191,7 +213,7 @@ export default function Ballistics() {
       return;
     }
     setBase(calc.profile);
-    Alert.alert('Saved', 'Bullet data saved to this load.');
+    toast('Bullet data saved to this load');
   };
 
   const shareCard = async () => {
@@ -225,13 +247,25 @@ export default function Ballistics() {
   const tableRows = card && cardData
     ? cardData.map(c => ({ r: c.row, cells: [String(c.row.rangeYd), dial(c.row.elevMil, unit), dial(c.w5, unit), dial(c.w10, unit), dial(c.lead, unit)] }))
     : rows.map(r => ({ r, cells: [String(r.rangeYd), dial(r.elevMil, unit), windText(r.windMil, unit), r.velocityFps.toFixed(0), r.dropIn.toFixed(1)] }));
+  const warn = calc ? bcWarning(b.model, num(b.bc) ?? 0, num(b.weight), num(b.diameter)) : null;
+  const envSummary = `${env.temp || '59'}°F · ${env.pressure || '29.92'} inHg${calc ? ` · DA ${withCommas(calc.da)} ft` : ''}`;
 
   return (
-    <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-      <Chips items={[{ key: '', label: 'Manual' }, ...rifles.map(r => ({ key: r.id, label: r.name }))]} selected={rifleId} onSelect={pickRifle} />
-      {rifle && (rifleLoads.length > 0
-        ? <Chips items={rifleLoads.map(l => ({ key: l.id, label: `${l.load_id || l.bullet || 'load'}${l.status === 'proven' ? ' ★' : ''}` }))} selected={loadId} onSelect={k => pickLoad(k)} />
-        : <Text style={st.caption}>No loads for this rifle yet.</Text>)}
+    <Page>
+      <Stack.Screen options={{ title: 'Solver' }} />
+
+      <TouchableOpacity style={st.who} activeOpacity={0.7} onPress={() => setPicking(true)}
+        accessibilityRole="button" accessibilityLabel={`Rifle and load: ${rifle?.name ?? 'numbers typed by hand'}`}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={st.whoRifle} numberOfLines={1}>{rifle?.name ?? 'Numbers typed by hand'}</Text>
+          <Text style={st.whoLoad} numberOfLines={1}>
+            {rifle
+              ? (load ? [loadTitle(load), load.bullet ? `${load.bullet} ${load.bullet_wt}gr` : ''].filter(Boolean).join(' · ') : 'No load chosen. Using the numbers below.')
+              : 'Tap to use one of your rifles and loads'}
+          </Text>
+        </View>
+        <Ionicons name="chevron-expand" size={18} color={C.textSoft} />
+      </TouchableOpacity>
 
       {calc && (
         <View style={st.summary}>
@@ -244,16 +278,14 @@ export default function Ballistics() {
         </View>
       )}
 
-      {calc && bcWarning(b.model, num(b.bc) ?? 0, num(b.weight), num(b.diameter)) && (
+      {warn && (
         <View style={{ marginTop: 12 }}>
-          <Note tone="warn">
-            {bcWarning(b.model, num(b.bc) ?? 0, num(b.weight), num(b.diameter))}{' '}
-            <Text style={{ fontFamily: F.semibold, color: C.accent }} onPress={() => setB(p => ({ ...p, model: 'G1' }))}>Switch to G1</Text>
-          </Note>
+          <Note tone="warn" action="Switch to G1" onAction={() => setB(p => ({ ...p, model: 'G1' }))}>{warn}</Note>
         </View>
       )}
 
-      <Disclosure title={loadId ? 'Bullet and rifle (from this load)' : 'Bullet and rifle'} initiallyOpen={!loadId}>
+      <Disclosure key={loadId ? 'from-load' : 'manual'} title="Bullet and rifle" initiallyOpen={!loadId}
+        summary={`${loadId ? 'From the load · ' : ''}${b.mv || '?'} fps · ${b.model} ${b.bc || '?'}`}>
         <InputItem label="Muzzle velocity" value={b.mv} onChange={v => setB(p => ({ ...p, mv: v }))} unit="fps" keyboard="number-pad" />
         <InputItem label="BC" value={b.bc} onChange={v => setB(p => ({ ...p, bc: v }))} />
         <View style={st.segPad}>
@@ -267,12 +299,12 @@ export default function Ballistics() {
         <InputItem label="Twist" value={g.twist} onChange={v => setG(p => ({ ...p, twist: v }))} placeholder="1:8" keyboard="numbers-and-punctuation" />
       </Disclosure>
 
-      <Section title="Conditions" footer={calc?.note ?? 'Station pressure is the Kestrel "station" reading, not barometric.'}>
+      <Disclosure title="Weather" summary={envSummary}>
         <InputItem label="Temperature" value={env.temp} onChange={setE('temp')} unit="°F" keyboard="numbers-and-punctuation" />
         <InputItem label="Station pressure" value={env.pressure} onChange={setE('pressure')} unit="inHg" />
         <InputItem label="Humidity" value={env.humidity} onChange={setE('humidity')} unit="%" keyboard="number-pad" />
         <InputItem label="Altitude" value={env.altitude} onChange={setE('altitude')} unit="ft" placeholder="optional" keyboard="number-pad" />
-      </Section>
+      </Disclosure>
       <KestrelFill fields={['temp', 'pressure', 'humidity', 'wind']} onFill={v => setEnv(e => ({
         ...e,
         ...(v.temp != null ? { temp: kestrelText('temp', v.temp) } : {}),
@@ -280,6 +312,7 @@ export default function Ballistics() {
         ...(v.humidity != null ? { humidity: kestrelText('humidity', v.humidity) } : {}),
         ...(v.wind != null ? { wind: kestrelText('wind', v.wind) } : {}),
       }))} />
+      {calc?.note ? <Text style={[st.caption, { marginBottom: 0 }]}>{calc.note}</Text> : null}
 
       <Section title="Wind" plain>
         <View style={st.windRow}>
@@ -287,7 +320,8 @@ export default function Ballistics() {
           <View style={st.windSide}>
             <Text style={commonStyles.label}>Speed</Text>
             <View style={st.speedBox}>
-              <TextInput style={st.speedInput} value={env.wind} onChangeText={setE('wind')} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={C.muted} />
+              <TextInput style={st.speedInput} value={env.wind} onChangeText={setE('wind')} keyboardType="decimal-pad" returnKeyType="done"
+                placeholder="0" placeholderTextColor={C.muted} selectTextOnFocus accessibilityLabel="Wind speed in miles per hour" />
               <Text style={st.speedUnit}>mph</Text>
             </View>
             <Text style={st.windDir}>{clockText(clock)}</Text>
@@ -296,15 +330,13 @@ export default function Ballistics() {
         </View>
       </Section>
 
-      <Disclosure title="Shot angle and Coriolis" summary={num(env.look) ? `${env.look}°` : undefined}>
+      <Disclosure title="Shot angle and Coriolis" summary={num(env.look) ? `${env.look}°` : 'Level'}>
         <InputItem label="Shot angle" value={env.look} onChange={setE('look')} unit="° up" keyboard="numbers-and-punctuation" />
         <InputItem label="Latitude" value={env.lat} onChange={setE('lat')} unit="°" placeholder="optional" keyboard="numbers-and-punctuation" />
         <InputItem label="Direction of fire" value={env.az} onChange={setE('az')} unit="° from N" placeholder="optional" keyboard="number-pad" />
       </Disclosure>
 
-      <View style={{ marginTop: 22 }}>
-        <Segment options={[{ value: 'dope', label: 'Dope' }, { value: 'hit', label: 'Hit %' }, { value: 'reticle', label: 'Reticle' }]} value={mode} onChange={setMode} />
-      </View>
+      <Segment style={{ marginTop: 26 }} options={[{ value: 'dope', label: 'Dope' }, { value: 'hit', label: 'Hit %' }, { value: 'reticle', label: 'Reticle' }]} value={mode} onChange={setMode} />
 
       {!calc ? (
         <Note tone="warn">Enter a muzzle velocity and BC to calculate.</Note>
@@ -313,10 +345,10 @@ export default function Ballistics() {
           <View style={st.chartCard}>
             <LineChart
               series={[{ points: rows.map(r => ({ x: r.rangeYd, y: fromMil(r.elevMil, unit) })), dots: false, thickness: 2.5 }]}
-              band={calc.transonic != null ? { from: calc.transonic, to: rows[rows.length - 1]?.rangeYd ?? calc.transonic, color: C.orange + '1f' } : undefined}
+              band={calc.transonic != null ? { from: calc.transonic, to: rows[rows.length - 1]?.rangeYd ?? calc.transonic, color: alpha(C.orange, 0.12) } : undefined}
               yFormat={v => (Math.abs(v) < 10 && v % 1 !== 0 ? v.toFixed(1) : v.toFixed(0))}
             />
-            <Text style={st.caption}>Elevation ({unitLabel}) by range. Shaded where the bullet is transonic.</Text>
+            <Text style={[st.caption, { marginBottom: 0 }]}>Elevation ({unitLabel}) by range. Shaded where the bullet is transonic.</Text>
           </View>
           <Segment options={[{ value: 'now', label: 'Current wind' }, { value: 'card', label: 'Range card' }]} value={card ? 'card' : 'now'} onChange={v => setCard(v === 'card')} />
           <View style={st.table}>
@@ -325,7 +357,7 @@ export default function Ballistics() {
               const tone = r.mach < 1.0 ? C.red : r.mach < 1.2 ? C.orange : C.text;
               const on = r.rangeYd === selRow?.rangeYd;
               return (
-                <TouchableOpacity key={r.rangeYd} activeOpacity={0.6} onPress={() => setSel(r.rangeYd)} style={[st.tr, i > 0 && st.trLine, on && st.trOn]}>
+                <TouchableOpacity key={r.rangeYd} activeOpacity={0.6} onPress={() => { tick(); setSel(r.rangeYd); }} style={[st.tr, i > 0 && st.trLine, on && st.trOn]}>
                   {cells.map((c, ci) => <Text key={ci} style={[st.td, ci === 0 && st.first, { color: ci === 0 ? tone : C.text }]}>{c}</Text>)}
                 </TouchableOpacity>
               );
@@ -336,7 +368,7 @@ export default function Ballistics() {
               ? 'Full-value wind holds for 5 and 10 mph, and the lead for a 3 mph mover. Orange is transonic, red subsonic.'
               : 'Wind is the direction to dial. Orange rows are transonic, red subsonic. Tap a row for the reticle and hit odds at that range.'}
           </Text>
-          <Button label="Share range card" kind="secondary" onPress={shareCard} />
+          <Button label="Share range card" icon="share-outline" kind="secondary" onPress={shareCard} style={{ marginTop: 0 }} />
         </>
       ) : mode === 'hit' ? (
         <>
@@ -347,11 +379,11 @@ export default function Ballistics() {
           {wez.length > 1 && (
             <View style={st.chartCard}>
               <LineChart series={[{ points: wez.map(r => ({ x: r.rangeYd, y: r.hit * 100 })), color: C.green, dots: false, thickness: 2.5 }]} yFormat={v => `${Math.round(v)}%`} />
-              <Text style={st.caption}>First-round hit probability by range.</Text>
+              <Text style={[st.caption, { marginBottom: 0 }]}>First-round hit probability by range.</Text>
             </View>
           )}
           {selWez && (
-            <Section title={`At ${selWez.rangeYd} yd: ${Math.round(selWez.hit * 100)}% hits`} plain
+            <Section title={`At ${selWez.rangeYd} yd: ${Math.round(selWez.hit * 100)}% hits`} plain style={{ marginTop: 6 }}
               footer={`Each bar is that factor's 1-SD miss in inches. Velocity SD ${mvSd.toFixed(0)} fps, BC ±${bcPct}%, ranging ±2 yd, rifle precision ${precision.sigma.toFixed(2)} MOA (${precision.note}). ± values cover about 95% of cases.`}>
               <BarList
                 items={[...selWez.parts]
@@ -380,59 +412,64 @@ export default function Ballistics() {
                   ? `Dial ${dial(selRow.elevMil, unit)} ${unitLabel} up, then put the target on the red dot.`
                   : 'Put the target on the red dot.'}
               </Text>
-              <Text style={st.caption}>{`${selRow.rangeYd} yd · wind ${windText(selRow.windMil, unit)} ${unitLabel} · ${selRow.velocityFps.toFixed(0)} fps · ${selRow.tofS.toFixed(2)} s flight`}</Text>
+              <Text style={[st.caption, { textAlign: 'center' }]}>{`${selRow.rangeYd} yd · wind ${windText(selRow.windMil, unit)} ${unitLabel} · ${selRow.velocityFps.toFixed(0)} fps · ${selRow.tofS.toFixed(2)} s flight`}</Text>
             </>
           )}
         </>
       )}
 
-      <Section title="Table" style={{ marginTop: 22 }}>
+      <Disclosure title="Table range and units" summary={`${rng.start}–${rng.end} yd · ${unitLabel}`}>
         <InputItem label="From" value={rng.start} onChange={v => setRng(p => ({ ...p, start: v }))} unit="yd" keyboard="number-pad" />
         <InputItem label="To" value={rng.end} onChange={v => setRng(p => ({ ...p, end: v }))} unit="yd" keyboard="number-pad" />
         <InputItem label="Step" value={rng.step} onChange={v => setRng(p => ({ ...p, step: v }))} unit="yd" keyboard="number-pad" />
-      </Section>
-      <View style={{ marginTop: 12 }}>
-        <Segment options={[{ value: 'mil', label: 'MIL' }, { value: 'moa', label: 'MOA' }]} value={unit} onChange={setUnit} />
-      </View>
-      {hasTruing && (
-        <View style={st.switchRow}>
-          <Text style={Type.body}>Apply this load's truing</Text>
-          <Switch value={useTruing} onValueChange={setUseTruing} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} />
+        <View style={st.segPad}>
+          <Segment options={[{ value: 'mil', label: 'MIL' }, { value: 'moa', label: 'MOA' }]} value={unit} onChange={setUnit} />
         </View>
+      </Disclosure>
+
+      {hasTruing && (
+        <Section>
+          <ToggleItem label="Apply this load's truing" sub="Use the velocity and drag corrections from truing." value={useTruing} onChange={setUseTruing} />
+        </Section>
       )}
 
       {loadId !== '' && (
-        <>
-          <Button label="True this load" onPress={() => router.push(`/truing/${loadId}` as any)} />
-          <Button label={saving ? 'Saving…' : 'Save bullet data to this load'} kind="secondary" onPress={saveProfile} disabled={saving || !calc} />
-        </>
+        <View style={{ marginTop: 14 }}>
+          <Button label="True this load" icon="analytics-outline" onPress={() => router.push(`/truing/${loadId}` as any)} />
+          <Button label="Save bullet data to this load" kind="secondary" onPress={saveProfile} loading={saving} disabled={!calc} />
+        </View>
       )}
-    </ScrollView>
+
+      <RifleLoadSheet visible={picking} onClose={() => setPicking(false)} rifles={rifles} loads={loads} manual
+        rifleId={rifleId} loadId={loadId} onRifle={id => pickRifle(id)} onLoad={id => pickLoad(id)} />
+    </Page>
   );
 }
 
 const st = StyleSheet.create({
-  caption:     { fontFamily: F.regular, color: C.muted, fontSize: 12, lineHeight: 17, marginTop: 6, marginBottom: 10 },
-  summary:     { backgroundColor: C.card, borderRadius: 14, padding: 14, marginTop: 4 },
+  who:         { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderRadius: R.lg, paddingHorizontal: 14, paddingVertical: 10, minHeight: 56 },
+  whoRifle:    { fontFamily: F.semibold, fontSize: 18, color: C.text },
+  whoLoad:     { fontFamily: F.numMedium, fontSize: 14, color: C.textSoft, marginTop: 1 },
+  caption:     { fontFamily: F.regular, color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 8, marginBottom: 10, marginHorizontal: 4 },
+  summary:     { backgroundColor: C.card, borderRadius: R.lg, padding: 14, marginTop: 10 },
   summaryMain: { fontFamily: F.num, color: C.text, fontSize: 20, fontVariant: ['tabular-nums'] },
   summarySub:  { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 4, lineHeight: 18 },
   segPad:      { paddingHorizontal: 12, paddingTop: 10 },
   windRow:     { flexDirection: 'row', alignItems: 'center' },
-  windSide:    { flex: 1, marginLeft: 14 },
+  windSide:    { flex: 1, marginLeft: 12, minWidth: 0 },
   speedBox:    { flexDirection: 'row', alignItems: 'baseline', backgroundColor: C.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6 },
-  speedInput: { fontFamily: F.numBold, flex: 1, color: C.text, fontSize: 32, fontVariant: ['tabular-nums'], padding: 0 },
+  speedInput:  { fontFamily: F.numBold, flex: 1, minWidth: 0, color: C.text, fontSize: 32, fontVariant: ['tabular-nums'], padding: 0 },
   speedUnit:   { fontFamily: F.regular, color: C.muted, fontSize: 14 },
   windDir:     { color: C.text, fontSize: 15, fontFamily: F.semibold, marginTop: 10, marginBottom: 4 },
-  chartCard:   { backgroundColor: C.card, borderRadius: 14, padding: 12, marginBottom: 12 },
-  table:       { backgroundColor: C.card, borderRadius: 14, overflow: 'hidden' },
+  chartCard:   { backgroundColor: C.card, borderRadius: R.lg, padding: 12, marginBottom: 12 },
+  table:       { backgroundColor: C.card, borderRadius: R.lg, overflow: 'hidden' },
   thead:       { flexDirection: 'row', paddingVertical: 9, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
-  th: { fontFamily: F.medium, flex: 1, fontSize: 13, color: C.textSoft, textAlign: 'right' },
-  tr:          { flexDirection: 'row', paddingVertical: 10, paddingHorizontal: 12 },
+  th:          { fontFamily: F.medium, flex: 1, fontSize: 13, color: C.textSoft, textAlign: 'right' },
+  tr:          { flexDirection: 'row', paddingVertical: 11, paddingHorizontal: 12 },
   trLine:      { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
-  trOn:        { backgroundColor: C.accent + '1c' },
-  td: { fontFamily: F.numMedium, flex: 1, fontSize: 17, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  trOn:        { backgroundColor: alpha(C.accent, 0.12) },
+  td:          { fontFamily: F.numMedium, flex: 1, fontSize: 17, textAlign: 'right', fontVariant: ['tabular-nums'] },
   first:       { textAlign: 'left', flex: 0.8 },
   reticleWrap: { alignItems: 'center', marginVertical: 8 },
   reticleText: { fontFamily: F.semibold, color: C.text, fontSize: 17, textAlign: 'center', marginTop: 8 },
-  switchRow:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
 });

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Pressable, GestureResponderEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, F } from '../lib/theme';
+import { tick } from '../lib/feedback';
 import { Shot, groupStats } from '../lib/groups';
 
 export function Line({ x1, y1, x2, y2, color, th = 1.5 }: { x1: number; y1: number; x2: number; y2: number; color: string; th?: number }) {
@@ -58,24 +59,29 @@ export function Reticle({ unit, elev, wind, mode, size = 280 }: {
 }
 
 // ── wind clock ──────────────────────────────────────────────────────────────
-export function WindDial({ clock, onChange, size = 156 }: { clock: number; onChange: (h: number) => void; size?: number }) {
-  const c = size / 2, r = c - 18;
-  const sel = ((Math.round(clock) % 12) + 12) % 12;
+// 12 is the target. `clock` may be null when no direction has been chosen.
+export function WindDial({ clock, onChange, size = 168 }: { clock: number | null; onChange: (h: number) => void; size?: number }) {
+  const c = size / 2, hr = Math.max(30, Math.round(size * 0.2)), r = c - hr / 2 - 2;
+  const sel = clock == null ? -1 : ((Math.round(clock) % 12) + 12) % 12;
+  const mid = Math.round(size * 0.3);
   return (
     <View style={{ width: size, height: size }}>
-      <View style={[st.dialRing, { left: 14, top: 14, width: size - 28, height: size - 28, borderRadius: (size - 28) / 2 }]} />
+      <View style={[st.dialRing, { left: hr / 2 + 2, top: hr / 2 + 2, width: size - hr - 4, height: size - hr - 4, borderRadius: (size - hr - 4) / 2 }]} />
       {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(h => {
         const a = ((h % 12) * 30 * Math.PI) / 180;
         const on = sel === h % 12;
         return (
-          <TouchableOpacity key={h} onPress={() => onChange(h)} hitSlop={4}
-            style={[st.hour, on && st.hourOn, { left: c + r * Math.sin(a) - 15, top: c - r * Math.cos(a) - 15 }]}>
+          <TouchableOpacity key={h} onPress={() => { tick(); onChange(h); }} hitSlop={5} activeOpacity={0.6}
+            accessibilityRole="button" accessibilityLabel={`Wind from ${h} o'clock`} accessibilityState={{ selected: on }}
+            style={[st.hour, on && st.hourOn, { width: hr, height: hr, borderRadius: hr / 2, left: c + r * Math.sin(a) - hr / 2, top: c - r * Math.cos(a) - hr / 2 }]}>
             <Text style={[st.hourText, on && st.hourTextOn]}>{h}</Text>
           </TouchableOpacity>
         );
       })}
-      <View style={[st.dialCenter, { left: c - 24, top: c - 24 }]}>
-        <Ionicons name="arrow-up" size={26} color={C.accent} style={{ transform: [{ rotate: `${sel * 30 + 180}deg` }] }} />
+      <View style={[st.dialCenter, { width: mid, height: mid, borderRadius: mid / 2, left: c - mid / 2, top: c - mid / 2 }]}>
+        {sel >= 0
+          ? <Ionicons name="arrow-up" size={Math.round(mid * 0.54)} color={C.accent} style={{ transform: [{ rotate: `${sel * 30 + 180}deg` }] }} />
+          : <Ionicons name="help" size={Math.round(mid * 0.46)} color={C.muted} />}
       </View>
     </View>
   );
@@ -152,11 +158,11 @@ const st = StyleSheet.create({
   holdRing:   { position: 'absolute', width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: '#e5484d' },
   holdDot:    { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: '#e5484d' },
   dialRing:   { position: 'absolute', borderWidth: 1, borderColor: C.border },
-  hour:       { position: 'absolute', width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  hour:       { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   hourOn:     { backgroundColor: C.accent },
-  hourText: { fontFamily: F.numMedium, color: C.textSoft, fontSize: 15, fontVariant: ['tabular-nums'] },
-  hourTextOn: { color: C.onAccent },
-  dialCenter: { position: 'absolute', width: 48, height: 48, borderRadius: 24, backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center' },
+  hourText:   { fontFamily: F.numMedium, color: C.textSoft, fontSize: 16, fontVariant: ['tabular-nums'] },
+  hourTextOn: { color: C.onAccent, fontFamily: F.numBold },
+  dialCenter: { position: 'absolute', backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center' },
   paper:      { width: '100%', aspectRatio: 1, backgroundColor: '#f2efe8', borderRadius: 14, overflow: 'hidden' },
   grid:       { position: 'absolute', backgroundColor: '#c9c3b5' },
   aim:        { position: 'absolute', backgroundColor: C.orange },

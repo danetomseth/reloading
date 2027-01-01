@@ -1,40 +1,17 @@
 import { useState, useCallback, useMemo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, RefreshControl, StyleSheet, ActivityIndicator, Alert, DevSettings } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, RefreshControl, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { db, supabase, Rifle, Load, Session } from '../../lib/supabase';
-import { cachedList, clearOfflineData, getSyncStatus, syncNow } from '../../lib/cache';
+import { db, Rifle, Load, Session } from '../../lib/supabase';
+import { cachedList, syncNow } from '../../lib/cache';
 import { SyncStatus } from '../../components/SyncStatus';
-import { C, Type, commonStyles, statusColor, F, isDark, saveThemeMode, ThemeMode } from '../../lib/theme';
-import { IconName, Item, Section } from '../../components/Form';
+import { C, Type, commonStyles, statusColor, F, R, HIT, alpha } from '../../lib/theme';
+import { Item, QuickActions, Section } from '../../components/Form';
 import { assignCodes, belongsTo, planUpgrade, rifleOf } from '../../lib/loadIds';
 import { headline, monthlyTotals, pickBest, recipe, shortDate } from '../../lib/metrics';
-import { setMode } from '../../lib/mode';
 import { num } from '../../lib/ballisticProfile';
 import { ColumnChart } from '../../components/Chart';
-import { useKestrelStatus } from '../../lib/kestrel';
-
-const signOut = () => {
-  const { pending } = getSyncStatus();
-  Alert.alert('Sign out', pending
-    ? `${pending} change${pending === 1 ? " hasn't" : "s haven't"} synced yet and will be lost. Sign out anyway?`
-    : 'Sign out of your account? Data saved on this phone for offline use is removed.', [
-    { text: 'Cancel', style: 'cancel' },
-    // clear the offline copy so the next account doesn't see this one's data
-    { text: 'Sign out', style: 'destructive', onPress: async () => { await clearOfflineData(); supabase.auth.signOut(); } },
-  ]);
-};
-
-// styles are built at launch, so restart to switch
-const applyTheme = async (m: ThemeMode) => {
-  saveThemeMode(m);
-  try { await require('expo-updates').reloadAsync(); }
-  catch {
-    try { DevSettings.reload(); }
-    catch { Alert.alert('Restart to apply', 'Close and reopen the app to switch appearance.'); }
-  }
-};
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -46,7 +23,6 @@ export default function Home() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [refresh,  setRefresh]  = useState(false);
-  const kestrel = useKestrelStatus();
 
   const fetchAll = useCallback(async () => {
     const [r, l, s] = await Promise.all([
@@ -79,28 +55,37 @@ export default function Home() {
 
   const pending = plan.pending + plan.unlinked.length;
   const go = (path: string) => router.push(path as any);
+  const fresh = rifles.length === 0 && loads.length === 0 && sessions.length === 0;
 
   return (
     <ScrollView
       style={commonStyles.screen}
-      contentContainerStyle={[commonStyles.content, { paddingTop: insets.top + 16 }]}
+      contentContainerStyle={[st.content, { paddingTop: insets.top + 12 }]}
+      showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refresh} onRefresh={async () => { setRefresh(true); await syncNow(); fetchAll(); }} tintColor={C.accent} />}
     >
-      <Text style={Type.display}>LRS Tracker</Text>
-      <Text style={[Type.sub, { marginTop: 4 }]}>
-        {plural(rifles.length, 'rifle')}, {plural(loads.length, 'load')}, {plural(sessions.length, 'range session')}
-      </Text>
+      <View style={st.titleRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={Type.display}>LRS Tracker</Text>
+          <Text style={[Type.sub, { marginTop: 2 }]}>
+            {fresh ? 'Your rifles, loads and range days in one place.' : `${plural(rifles.length, 'rifle')} · ${plural(loads.length, 'load')} · ${plural(sessions.length, 'session')}`}
+          </Text>
+        </View>
+        <TouchableOpacity style={st.gear} onPress={() => go('/settings')} hitSlop={HIT} accessibilityRole="button" accessibilityLabel="Settings">
+          <Ionicons name="settings-outline" size={23} color={C.accent} />
+        </TouchableOpacity>
+      </View>
       <SyncStatus style={{ marginTop: 12 }} />
 
-      <View style={st.quickRow}>
-        <Quick icon="add-circle" label="New load" onPress={() => go('/load/new')} />
-        <Quick icon="clipboard" label="Log session" onPress={() => go('/session/new')} />
-        <Quick icon="speedometer" label="Field mode" onPress={() => { setMode('field'); router.replace('/field' as any); }} />
-      </View>
+      <QuickActions style={{ marginTop: 20 }} actions={[
+        { icon: 'clipboard', label: 'Log session', onPress: () => go('/session/new') },
+        { icon: 'add-circle', label: 'New load', onPress: () => go('/load/new') },
+        { icon: 'cloud-download', label: 'Import chrono', onPress: () => go('/import') },
+      ]} />
 
       {pending > 0 && (
         <TouchableOpacity style={st.banner} onPress={() => go('/load-ids')} activeOpacity={0.7}>
-          <Ionicons name="pricetags-outline" size={18} color={C.orange} />
+          <Ionicons name="pricetags-outline" size={20} color={C.orange} />
           <View style={{ flex: 1 }}>
             <Text style={st.bannerTitle}>Switch to per-rifle load IDs</Text>
             <Text style={st.bannerText}>{plural(pending, 'load')} to update. Old IDs stay attached.</Text>
@@ -109,29 +94,37 @@ export default function Home() {
         </TouchableOpacity>
       )}
 
-      <Section title="Best load per rifle" action={rifles.length ? 'All rifles' : undefined} onAction={() => go('/(tabs)/rifles')}>
-        {best.length === 0
-          ? <Item icon="add" tone="accent" label="Add your first rifle" onPress={() => go('/rifle/new')} />
-          : best.map(({ rifle, count, load }) => (
-            <Item
-              key={rifle.id}
-              dot={load ? statusColor(load.status) : C.border}
-              label={rifle.name}
-              sub={load ? `${load.load_id || 'No ID'} · ${recipe(load) || load.status}` : count ? plural(count, 'load') : 'No loads yet'}
-              value={load ? headline(load) : ''}
-              onPress={() => go(load ? `/load/${load.id}` : `/rifle/${rifle.id}`)}
-            />
-          ))}
-      </Section>
+      {fresh ? (
+        <Section large title="Get started">
+          <Item icon="locate" tint={C.accent} label="Add your first rifle" sub="Caliber, barrel and scope. Everything else hangs off it." onPress={() => go('/rifle/new')} />
+          <Item icon="layers" tint={C.teal} label="Then add a load" sub="Bullet, powder and charge, with velocity when you have it." onPress={() => go('/load/new')} />
+          <Item icon="speedometer" tint={C.green} label="Get dope on the Range tab" sub="Elevation and wind for the rifle in your hands." onPress={() => go('/range')} />
+        </Section>
+      ) : (
+        <Section large title="Best load per rifle" action={rifles.length ? 'All rifles' : undefined} onAction={() => go('/(tabs)/rifles')}>
+          {best.length === 0
+            ? <Item icon="add" tone="accent" label="Add your first rifle" onPress={() => go('/rifle/new')} />
+            : best.map(({ rifle, count, load }) => (
+              <Item
+                key={rifle.id}
+                dot={load ? statusColor(load.status) : C.border}
+                label={rifle.name}
+                sub={load ? `${load.load_id || 'No ID'} · ${recipe(load) || load.status}` : count ? plural(count, 'load') : 'No loads yet'}
+                value={load ? headline(load) : ''}
+                onPress={() => go(load ? `/load/${load.id}` : `/rifle/${rifle.id}`)}
+              />
+            ))}
+        </Section>
+      )}
 
       {sessions.length > 0 && activity.months.some(m => m.value > 0) && (
-        <Section title={activity.anyRounds ? 'Rounds fired' : 'Range sessions'} plain footer="Last six months, from your field log.">
+        <Section large title={activity.anyRounds ? 'Rounds fired' : 'Range sessions'} plain footer="Last six months, from your field log.">
           <ColumnChart items={activity.months} />
         </Section>
       )}
 
       {recent.length > 0 && (
-        <Section title="Recent range sessions" action="Field log" onAction={() => go('/(tabs)/fieldlog')}>
+        <Section large title="Recent sessions" action="Field log" onAction={() => go('/(tabs)/fieldlog')}>
           {recent.map(s => {
             const load = loads.find(l => l.id === s.load_id);
             return (
@@ -147,45 +140,21 @@ export default function Home() {
         </Section>
       )}
 
-      <Section title="Devices">
-        <Item icon="cloudy-outline" label="Kestrel" sub={kestrel.status === 'connected' ? `Connected · ${kestrel.name}` : 'Live weather for the solver'} onPress={() => go('/kestrel')} />
-        <Item icon="bluetooth-outline" label="Bluetooth devices" sub="Rangefinders and other gear" onPress={() => go('/bluetooth')} />
-      </Section>
-
-      <Section title="Appearance" footer="Light is easier to read in bright sun. The app restarts to apply it.">
-        {(['dark', 'light'] as const).map(m => {
-          const on = (isDark ? 'dark' : 'light') === m;
-          return (
-            <Item key={m} label={m === 'dark' ? 'Dark' : 'Light'} chevron={false}
-              right={on ? <Ionicons name="checkmark" size={20} color={C.accent} /> : undefined}
-              onPress={() => { if (!on) applyTheme(m); }} />
-          );
-        })}
-      </Section>
-
-      <Section>
-        <Item icon="book-outline" label="Published load data" sub="Start and max charges from the makers" onPress={() => go('/load-data')} />
-        <Item icon="cloud-download-outline" label="Import Garmin CSVs" onPress={() => go('/import')} />
-        <Item icon="log-out-outline" tone="danger" label="Sign out" chevron={false} onPress={signOut} />
+      <Section large title="Tools">
+        <Item icon="options" tint={C.accent} label="Ballistic solver" sub="Dope tables, range cards and hit odds" onPress={() => go('/solver')} />
+        <Item icon="book" tint={C.teal} label="Published load data" sub="Start and max charges from the makers" onPress={() => go('/load-data')} />
+        <Item icon="cloud-download" tint={C.green} label="Import Garmin chronograph files" onPress={() => go('/import')} />
+        <Item icon="settings-sharp" tint={C.textSoft} label="Settings" sub="Appearance, Kestrel, account and app version" onPress={() => go('/settings')} />
       </Section>
     </ScrollView>
   );
 }
 
-function Quick({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
-  return (
-    <TouchableOpacity style={st.quick} onPress={onPress} activeOpacity={0.7}>
-      <Ionicons name={icon} size={22} color={C.accent} />
-      <Text style={st.quickText}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
 const st = StyleSheet.create({
-  quickRow:    { flexDirection: 'row', gap: 10, marginTop: 20 },
-  quick:       { flex: 1, backgroundColor: C.card, borderRadius: 14, paddingVertical: 14, alignItems: 'center', gap: 6 },
-  quickText:   { color: C.text, fontSize: 13, fontFamily: F.semibold },
-  banner:      { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.orange + '14', borderRadius: 14, padding: 14, marginTop: 18 },
-  bannerTitle: { color: C.text, fontFamily: F.bold, fontSize: 15 },
-  bannerText:  { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 2 },
+  content:     { paddingHorizontal: 16, paddingBottom: 40 },
+  titleRow:    { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  gear:        { width: 44, height: 44, borderRadius: 22, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
+  banner:      { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: alpha(C.orange, 0.12), borderRadius: R.lg, padding: 14, marginTop: 18 },
+  bannerTitle: { color: C.text, fontFamily: F.bold, fontSize: 16 },
+  bannerText:  { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 2 },
 });

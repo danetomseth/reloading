@@ -1,14 +1,19 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack, useFocusEffect } from 'expo-router';
 import { db, Rifle, Load, Session, uid } from '../../lib/supabase';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { C, F, Type, commonStyles, statusColor } from '../../lib/theme';
-import { Button, EmptyState, HeaderButton, InputItem, Item, NotesInput, Section, Segment, Table } from '../../components/Form';
+import { C, F, R, Type, commonStyles, statusColor } from '../../lib/theme';
+import {
+  Button, EmptyState, Fact, HeaderButton, InputItem, Item, NotesInput, QuickActions, Section, Segment, StatStrip, Table,
+} from '../../components/Form';
+import { Page } from '../../components/Screen';
+import { LoadRow } from '../../components/LoadRow';
+import { toast } from '../../components/Toast';
 import { BarList, ChartPoint, ColumnChart, LineChart } from '../../components/Chart';
 import { assignCodes, belongsTo, cleanCode, parseLoadId } from '../../lib/loadIds';
-import { headline, loadMoa, monthlyTotals, recipe, shortDate } from '../../lib/metrics';
+import { loadMoa, monthlyTotals, shortDate } from '../../lib/metrics';
 import { num } from '../../lib/ballisticProfile';
 import { chooseSource, pickPhoto } from '../../lib/photos';
 import { clearRiflePhoto, dropRiflePhoto, setRiflePhoto, useRiflePhoto } from '../../lib/riflePhotos';
@@ -138,26 +143,56 @@ function RifleView({ rifle, rifles, loads, sessions, onEdit, onChanged }: {
     ['Scope', [rifle.scope_model, rifle.scope_unit === 'mrad' ? 'MIL' : rifle.scope_unit ? 'MOA' : ''].filter(Boolean).join(' · ')],
     ['Sight height', rifle.scope_height ? `${rifle.scope_height} in` : ''],
     ['Zero', rifle.zero_range ? `${rifle.zero_range} yd` : ''],
-    ['Rounds logged', rounds > 0 ? String(rounds).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : ''],
   ] as [string, string | undefined][]).filter((f): f is [string, string] => !!f[1]);
+
+  const withCommas = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
   return (
     <>
       <Stack.Screen options={{ title: rifle.name, headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+      <Page>
         <RiflePhoto rifle={rifle} onChanged={onChanged} />
-        <Section style={{ marginTop: 0 }}>
-          {facts.map(([k, v]) => <Item key={k} label={k} value={v} />)}
-        </Section>
+        <StatStrip items={[
+          { label: mine.length === 1 ? 'Load' : 'Loads', value: String(mine.length) },
+          { label: 'Rounds logged', value: rounds > 0 ? withCommas(rounds) : '—' },
+          bars.length > 0
+            ? { label: 'Best group', value: bars[0].moa.toFixed(2), sub: 'MOA' }
+            : { label: 'Best group', value: '—' },
+        ]} />
+
+        <QuickActions actions={[
+          { icon: 'clipboard', label: 'Log session', onPress: () => go(`/session/new?rifle=${rifle.id}`) },
+          { icon: 'add-circle', label: 'New load', onPress: () => go(`/load/new?rifle=${rifle.id}`) },
+          { icon: 'speedometer', label: 'Range', onPress: () => router.navigate(`/range?rifle=${rifle.id}&t=${Date.now()}` as any) },
+        ]} />
 
         <Section title={`Loads (${mine.length})`} action="New load" onAction={() => go(`/load/new?rifle=${rifle.id}`)}>
           {mine.length === 0
-            ? <Item label={`New loads are numbered ${code}-001, ${code}-002…`} />
-            : mine.map(l => (
-              <Item key={l.id} dot={statusColor(l.status)} label={l.load_id || 'No ID yet'} sub={recipe(l) || undefined}
-                value={headline(l)} onPress={() => go(`/load/${l.id}`)} />
-            ))}
+            ? <Item label="No loads yet" sub={`New loads are numbered ${code}-001, ${code}-002 and so on.`} onPress={() => go(`/load/new?rifle=${rifle.id}`)} />
+            : mine.map(l => <LoadRow key={l.id} load={l} onPress={() => go(`/load/${l.id}`)} />)}
         </Section>
+
+        {dope.length > 0 && (
+          <Section title="Dope" plain footer="From your range sessions, as logged (scope clicks).">
+            {dopePts.length >= 2 && <LineChart series={[{ points: dopePts }]} height={170} />}
+            <Table
+              head={['Range', 'Up', 'Right', 'Temp', 'Date']}
+              rows={dope.map(s => ({ cells: [`${s.distance} yd`, s.clicks_up || '—', s.clicks_right || '—', s.temp ? `${s.temp}°` : '—', shortDate(s.date)] }))}
+              flex={[1.1, 0.8, 0.8, 0.8, 1]}
+            />
+          </Section>
+        )}
+
+        {mySessions.length > 0 && (
+          <Section title="Recent range sessions" action="Log session" onAction={() => go(`/session/new?rifle=${rifle.id}`)}>
+            {mySessions.slice(0, 5).map(s => (
+              <Item key={s.id} label={shortDate(s.date) || 'Undated'}
+                sub={[loads.find(l => l.id === s.load_id)?.load_id, s.location].filter(Boolean).join(' · ') || undefined}
+                value={[s.distance ? `${s.distance} yd` : '', s.group_size ? `${s.group_size}"` : ''].filter(Boolean).join('  ')}
+                onPress={() => go(`/session/${s.id}`)} />
+            ))}
+          </Section>
+        )}
 
         {bars.length >= 2 && (
           <Section title="Group size by load" plain footer="In MOA, so groups shot at different distances compare. Tap a bar to open the load.">
@@ -183,36 +218,16 @@ function RifleView({ rifle, rifles, loads, sessions, onEdit, onChanged }: {
           </Section>
         )}
 
-        {dope.length > 0 && (
-          <Section title="Dope" plain footer="From your range sessions, as logged (scope clicks).">
-            {dopePts.length >= 2 && <LineChart series={[{ points: dopePts }]} height={170} />}
-            <Table
-              head={['Range', 'Up', 'Right', 'Temp', 'Date']}
-              rows={dope.map(s => ({ cells: [`${s.distance} yd`, s.clicks_up || '—', s.clicks_right || '—', s.temp ? `${s.temp}°` : '—', shortDate(s.date)] }))}
-              flex={[1.1, 0.8, 0.8, 0.8, 1]}
-            />
-          </Section>
-        )}
-
-        {mySessions.length > 0 && (
-          <Section title="Recent range sessions">
-            {mySessions.slice(0, 5).map(s => (
-              <Item key={s.id} label={shortDate(s.date) || 'Undated'}
-                sub={[loads.find(l => l.id === s.load_id)?.load_id, s.location].filter(Boolean).join(' · ') || undefined}
-                value={[s.distance ? `${s.distance} yd` : '', s.group_size ? `${s.group_size}"` : ''].filter(Boolean).join('  ')}
-                onPress={() => go(`/session/${s.id}`)} />
-            ))}
+        {facts.length > 0 && (
+          <Section title="Details" action="Edit" onAction={onEdit}>
+            {facts.map(([k, v]) => <Fact key={k} label={k} value={v} />)}
           </Section>
         )}
 
         {rifle.notes ? (
           <Section title="Notes" plain><Text style={Type.body}>{rifle.notes}</Text></Section>
         ) : null}
-
-        <Section>
-          <Item icon="clipboard-outline" label="Log a range session" onPress={() => go(`/session/new?rifle=${rifle.id}`)} />
-        </Section>
-      </ScrollView>
+      </Page>
     </>
   );
 }
@@ -223,6 +238,7 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
 }) {
   const [form,   setForm]   = useState<Partial<Rifle>>(initial);
   const [saving, setSaving] = useState(false);
+  const page = useRef<ScrollView>(null);
   const f = (k: keyof Rifle) => (v: string) => setForm(p => ({ ...p, [k]: v }));
 
   const suggested = useMemo(() => {
@@ -233,7 +249,7 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
   const codeChanged = !isNew && cleanCode(initial.code || '') !== '' && cleanCode(initial.code || '') !== code;
 
   const save = async () => {
-    if (!form.name?.trim()) { Alert.alert('Name required', 'Give the rifle a name.'); return; }
+    if (!form.name?.trim()) { toast('Give the rifle a name first', 'warn'); page.current?.scrollTo({ y: 0, animated: true }); return; }
     const clash = rifles.find(r => r.id !== form.id && cleanCode(r.code || '') === code);
     if (clash) { Alert.alert('Code already used', `${clash.name} already uses ${code}. Pick another so load IDs stay unique.`); return; }
     setSaving(true);
@@ -248,14 +264,15 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
     }
     setSaving(false);
     if (error) { Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? MIGRATION_HINT : '')); return; }
+    toast(isNew ? 'Rifle added' : 'Changes saved');
     onSaved(form.id!);
   };
 
-  const del = () => Alert.alert('Delete rifle', 'Its loads and sessions stay, but lose their rifle link.', [
+  const del = () => Alert.alert('Delete this rifle?', 'Its loads and sessions stay, but they lose their link to a rifle.', [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: async () => {
       const { error } = await db.rifles.delete(form.id!);
-      if (!error) dropRiflePhoto(initial.photo);
+      if (!error) { dropRiflePhoto(initial.photo); toast('Rifle deleted', 'info'); }
       onDeleted();
     } },
   ]);
@@ -267,46 +284,49 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
         headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={onCancel} />,
         headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
       }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-        <Section title="Rifle" style={{ marginTop: 0 }}
-          footer={`Loads for this rifle are numbered ${code}-001, ${code}-002…${codeChanged ? ' Existing loads keep their IDs until you renumber them from Loads.' : ''}`}>
-          <InputItem label="Name" value={form.name || ''} onChange={f('name')} placeholder="Required" keyboard="default" autoCapitalize="words" />
+      <Page ref={page} footer={
+        <Button label={isNew ? 'Add rifle' : 'Save changes'} onPress={save} loading={saving} style={{ marginTop: 0 }} />
+      }>
+        <Section title="Rifle" style={{ marginTop: 4 }}
+          footer={`Loads for this rifle are numbered ${code}-001, ${code}-002 and so on.${codeChanged ? ' Existing loads keep their IDs until you renumber them from Loads.' : ''}`}>
+          <InputItem label="Name" value={form.name || ''} onChange={f('name')} placeholder="Required" keyboard="default" autoCapitalize="words" autoFocus={isNew} />
           <InputItem label="Caliber" value={form.caliber || ''} onChange={f('caliber')} placeholder="6.5 Creedmoor" keyboard="default" autoCapitalize="words" />
           <InputItem label="Load ID code" value={form.code || ''} onChange={v => setForm(p => ({ ...p, code: cleanCode(v) }))} placeholder={suggested} keyboard="default" autoCapitalize="characters" />
+        </Section>
+
+        <Section title="Barrel" footer="Add LH to the twist for a left-hand barrel.">
           <InputItem label="Barrel length" value={form.barrel_len || ''} onChange={f('barrel_len')} unit="in" />
           <InputItem label="Twist" value={form.twist || ''} onChange={f('twist')} placeholder="1:8" keyboard="numbers-and-punctuation" />
           <InputItem label="Muzzle device" value={form.muzzle_device || ''} onChange={f('muzzle_device')} keyboard="default" autoCapitalize="words" />
         </Section>
 
-        <Section title="Scope" footer="Sight height is center of bore to center of scope. Add LH to the twist for a left-hand barrel.">
+        <Section title="Scope" footer="Sight height is the center of the bore to the center of the scope. The turret unit sets how dope is shown everywhere."
+          header={
+            <Segment
+              options={[{ value: 'moa', label: 'MOA turrets' }, { value: 'mrad', label: 'MIL turrets' }]}
+              value={form.scope_unit === 'mrad' ? 'mrad' : 'moa'}
+              onChange={v => setForm(p => ({ ...p, scope_unit: v }))}
+            />
+          }>
           <InputItem label="Model" value={form.scope_model || ''} onChange={f('scope_model')} keyboard="default" autoCapitalize="words" />
           <InputItem label="Sight height" value={form.scope_height || ''} onChange={f('scope_height')} unit="in" />
           <InputItem label="Zero" value={form.zero_range || ''} onChange={f('zero_range')} unit="yd" keyboard="number-pad" />
         </Section>
-        <View style={st.segWrap}>
-          <Segment
-            options={[{ value: 'moa', label: 'MOA turrets' }, { value: 'mrad', label: 'MIL turrets' }]}
-            value={form.scope_unit === 'mrad' ? 'mrad' : 'moa'}
-            onChange={v => setForm(p => ({ ...p, scope_unit: v }))}
-          />
-        </View>
 
         <Section title="Notes">
-          <NotesInput value={form.notes || ''} onChange={f('notes')} />
+          <NotesInput value={form.notes || ''} onChange={f('notes')} placeholder="Barrel maker, round count at install, anything worth remembering" />
         </Section>
 
-        <Button label={saving ? 'Saving…' : isNew ? 'Add rifle' : 'Save changes'} onPress={save} disabled={saving} />
-        {!isNew && <Button label="Delete rifle" kind="danger" onPress={del} />}
-      </ScrollView>
+        {!isNew && <Button label="Delete rifle" kind="danger" onPress={del} style={{ marginTop: 28 }} />}
+      </Page>
     </>
   );
 }
 
 const st = StyleSheet.create({
-  segWrap:      { marginTop: 12 },
-  hero:         { width: '100%', aspectRatio: 16 / 10, borderRadius: 14, overflow: 'hidden', backgroundColor: C.card, marginBottom: 14 },
+  hero:         { width: '100%', aspectRatio: 16 / 10, borderRadius: R.lg, overflow: 'hidden', backgroundColor: C.card, marginBottom: 12 },
   heroBusy:     { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#00000040' },
-  heroBadge:    { position: 'absolute', right: 10, bottom: 10, width: 30, height: 30, borderRadius: 15, backgroundColor: '#00000080', alignItems: 'center', justifyContent: 'center' },
-  addPhoto:     { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 14 },
+  heroBadge:    { position: 'absolute', right: 10, bottom: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: '#00000080', alignItems: 'center', justifyContent: 'center' },
+  addPhoto:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: R.lg, borderWidth: 1, borderColor: C.border, borderStyle: 'dashed', paddingHorizontal: 16, minHeight: 50, marginBottom: 12 },
   addPhotoText: { fontFamily: F.semibold, fontSize: 16, color: C.accent },
 });

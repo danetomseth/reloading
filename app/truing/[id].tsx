@@ -1,15 +1,19 @@
 // Guided truing for one load: 1) muzzle velocity, 2) BC from two
 // chronographs, 3) long-range drop. Each step saves into loads.ballistics.
 import { useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, Switch, TextInput, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Alert, ActivityIndicator, TextInput, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { db, Load, Rifle, Session, uid } from '../../lib/supabase';
-import { C, commonStyles, F } from '../../lib/theme';
+import { C, commonStyles, F, HIT, R, alpha } from '../../lib/theme';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { Button, Chips, Field, Note, Row, Section, Segment, Stat, Table, TableRow, useDebounced } from '../../components/Form';
+import { Button, Card, Chips, EmptyState, Field, Note, Row, Section, Segment, Stat, Table, TableRow, ToggleItem, useDebounced } from '../../components/Form';
+import { Page } from '../../components/Screen';
+import { DateBox } from '../../components/Sheet';
+import { toast } from '../../components/Toast';
+import { todayYmd } from '../../lib/dates';
 import { belongsTo, rifleOf } from '../../lib/loadIds';
 import {
   AtmoText, BallisticProfile, ChronoRow, TruingLogEntry, appendLog, atmoFromText, bcWarning, buildInput, chronoRows, num,
@@ -123,7 +127,7 @@ export default function Truing() {
     }
     setProfile(logged);
     setLoad(l => (l ? { ...l, ...patch } : l));
-    Alert.alert('Saved', summary);
+    toast(`Saved: ${summary}`);
   };
 
   const saveSessions = async (rows: ChronoRow[]) => {
@@ -134,11 +138,11 @@ export default function Truing() {
     setSaving(false);
     if (error) { Alert.alert('Save failed', error.message); return; }
     setLoad(l => (l ? { ...l, ...patch } : l));
-    Alert.alert('Saved', 'Chrono sessions saved.');
+    toast('Chrono sessions saved');
   };
 
   if (loading) return <View style={commonStyles.center}><ActivityIndicator color={C.accent} size="large" /></View>;
-  if (!load || !profile) return <View style={commonStyles.center}><Text style={{ color: C.muted }}>Load not found.</Text></View>;
+  if (!load || !profile) return <EmptyState icon="alert-circle-outline" title="Load not found" body="It may have been deleted, or it hasn't synced to this phone yet." />;
 
   const summary = [
     `${profile.model} ${profile.bc ? profile.bc.toFixed(3) : '—'}${profile.bcMeasured ? ' measured' : ''}`,
@@ -151,11 +155,12 @@ export default function Truing() {
   return (
     <>
       <Stack.Screen options={{ title: `True ${load.load_id || 'load'}` }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
-        <View style={styles.profile}>
-          <Text style={styles.profileTitle}>{rifle?.name ?? load.rifle}: {load.bullet} {load.bullet_wt}gr</Text>
+      <Page>
+        <Card style={{ marginTop: 4, marginBottom: 12 }}>
+          <Text style={styles.profileTitle}>{[load.bullet_wt ? `${load.bullet_wt} gr` : '', load.bullet].filter(Boolean).join(' ') || 'This load'}</Text>
+          <Text style={styles.profileRifle}>{rifle?.name ?? load.rifle}</Text>
           <Text style={styles.profileText}>{summary}</Text>
-        </View>
+        </Card>
 
         <Segment
           options={[{ value: 'mv', label: '1 Velocity' }, { value: 'bc', label: '2 BC' }, { value: 'drop', label: '3 Drop' }]}
@@ -177,14 +182,16 @@ export default function Truing() {
         {step === 'drop' && input && <DropStep profile={profile} input={input} unit={unit} saving={saving} onSave={save} />}
 
         {(profile.log?.length ?? 0) > 0 && (
-          <>
-            <Text style={commonStyles.sectionTitle}>History</Text>
+          <Section title="History" plain>
             {[...(profile.log ?? [])].reverse().slice(0, 8).map((e, i) => (
-              <Text key={i} style={styles.log}>{e.date}  {e.summary}</Text>
+              <View key={i} style={[styles.logRow, i > 0 && styles.logNext]}>
+                <Text style={styles.logDate}>{shortDate(e.date) || e.date}</Text>
+                <Text style={styles.log}>{e.summary}</Text>
+              </View>
             ))}
-          </>
+          </Section>
         )}
-      </ScrollView>
+      </Page>
     </>
   );
 }
@@ -288,7 +295,7 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
   const setRowTemp = (r: ChronoRow, v: string) => { upd(r.id, 'temp', v); if (r.id === src) setTemp(v); };
 
   const addSession = () => {
-    const row: ChronoRow = { id: uid(), date: new Date().toISOString().slice(0, 10), temp: '', distance: '', velocity: '', sd: '', es: '', group_size: '', n: '' };
+    const row: ChronoRow = { id: uid(), date: todayYmd(), temp: '', distance: '', velocity: '', sd: '', es: '', group_size: '', n: '' };
     setCs(p => [...p, row]);
     setFresh(f => new Set(f).add(row.id));
   };
@@ -309,7 +316,7 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
         if (parsed.shots.length || parsed.avg) added.push(toChronoSession(parsed));
       } catch { /* not a ShotView CSV */ }
     }
-    if (!added.length) { Alert.alert('Nothing imported', 'Pick Garmin ShotView CSV exports.'); return; }
+    if (!added.length) { toast('None of those files was a Garmin ShotView CSV', 'warn'); return; }
     const { rows } = withRangeTemps(added, rangeSessions);
     setCs(p => [...p, ...rows]);
   };
@@ -372,12 +379,12 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
           <View key={r.id} style={styles.csNew}>
             <View style={styles.csNewHead}>
               <Text style={styles.csDate}>New session</Text>
-              <TouchableOpacity onPress={() => removeSession(r.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Text style={styles.csRemove}>Remove</Text>
+              <TouchableOpacity onPress={() => removeSession(r.id)} hitSlop={HIT} accessibilityRole="button" accessibilityLabel="Remove this session">
+                <Ionicons name="close-circle" size={22} color={C.muted} />
               </TouchableOpacity>
             </View>
             <Row>
-              <Mini label="Date" value={r.date} onChange={v => upd(r.id, 'date', v)} keyboard="numbers-and-punctuation" />
+              <DateBox label="Date" value={r.date} onChange={v => upd(r.id, 'date', v)} />
               <Mini label="Temp °F" value={r.temp} onChange={v => setRowTemp(r, v)} keyboard="numbers-and-punctuation" />
             </Row>
             <Row>
@@ -396,7 +403,7 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
             </TouchableOpacity>
             <View style={[styles.tempBox, num(r.temp) == null && styles.tempBoxEmpty]}>
               <TextInput style={styles.tempInput} value={r.temp} onChangeText={v => setRowTemp(r, v)}
-                placeholder="Temp" placeholderTextColor={C.muted} keyboardType="numbers-and-punctuation" selectTextOnFocus />
+                placeholder="Temp" placeholderTextColor={C.muted} keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus />
               <Text style={styles.tempUnit}>{filled.has(r.id) && r.temp ? '°F log' : '°F'}</Text>
             </View>
           </View>
@@ -429,10 +436,9 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
         <Field label="Shots" value={n} onChange={setN} keyboard="number-pad" />
         <Field label="Temp (°F)" value={temp} onChange={setTempBoth} keyboard="numbers-and-punctuation" />
       </Row>
-      <View style={styles.switchRow}>
-        <Text style={styles.switchText}>SD is from a Garmin (divides by n)</Text>
-        <Switch value={garminSd} onValueChange={setGarminSd} trackColor={{ true: C.accent }} thumbColor={C.white} />
-      </View>
+      <Section style={{ marginTop: 4, marginBottom: 12 }}>
+        <ToggleItem label="SD came from a Garmin" sub="Garmin divides by n, so it reads a little low. This corrects it." value={garminSd} onChange={setGarminSd} />
+      </Section>
 
       {stats && conf && (
         <>
@@ -483,7 +489,8 @@ function Mini({ label, value, onChange, keyboard = 'decimal-pad' }: {
   return (
     <View style={{ flex: 1 }}>
       <Text style={styles.miniLabel} numberOfLines={1}>{label}</Text>
-      <TextInput style={styles.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted} keyboardType={keyboard} />
+      <TextInput style={styles.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted} keyboardType={keyboard}
+        returnKeyType="done" selectTextOnFocus />
     </View>
   );
 }
@@ -714,27 +721,27 @@ function DropStep({ profile, input, unit, saving, onSave }: {
 }
 
 const styles = StyleSheet.create({
-  profile:      { backgroundColor: C.card, borderWidth: 1, borderColor: C.borderHi, borderRadius: 8, padding: 12, marginBottom: 12 },
-  profileTitle: { color: C.text, fontSize: 15, fontFamily: F.bold },
-  profileText:  { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 3, lineHeight: 18 },
-  lead:         { fontFamily: F.regular, color: C.textSoft, fontSize: 13, lineHeight: 19, marginBottom: 10 },
-  caption:      { fontFamily: F.regular, color: C.muted, fontSize: 12, lineHeight: 17, marginBottom: 10 },
-  switchRow:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  switchText:   { fontFamily: F.regular, color: C.text, fontSize: 13, flex: 1 },
-  log:          { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginBottom: 4 },
-  chartCard:    { backgroundColor: C.card, borderRadius: 14, padding: 12, marginBottom: 12 },
+  profileTitle: { color: C.text, fontSize: 19, fontFamily: F.bold },
+  profileRifle: { color: C.accent, fontSize: 15, fontFamily: F.semibold, marginTop: 2 },
+  profileText:  { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 6, lineHeight: 20 },
+  lead:         { fontFamily: F.regular, color: C.textSoft, fontSize: 15, lineHeight: 21, marginBottom: 10, marginHorizontal: 4 },
+  caption:      { fontFamily: F.regular, color: C.muted, fontSize: 13, lineHeight: 18, marginBottom: 10, marginHorizontal: 4 },
+  logRow:       { flexDirection: 'row', gap: 12 },
+  logNext:      { marginTop: 10, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
+  logDate:      { fontFamily: F.numMedium, color: C.textSoft, fontSize: 14, width: 58 },
+  log:          { fontFamily: F.regular, color: C.text, fontSize: 14, lineHeight: 20, flex: 1 },
+  chartCard:    { backgroundColor: C.card, borderRadius: R.lg, padding: 12, marginTop: 12, marginBottom: 4 },
   csEmpty:      { padding: 16 },
-  csRow:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 11 },
-  csRowOn:      { backgroundColor: C.accent + '14' },
-  csDate:       { fontFamily: F.semibold, fontSize: 16, color: C.text },
+  csRow:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 11, minHeight: 60 },
+  csRowOn:      { backgroundColor: alpha(C.accent, 0.1) },
+  csDate:       { fontFamily: F.semibold, fontSize: 17, color: C.text },
   csSub:        { fontFamily: F.numMedium, fontSize: 14, color: C.textSoft, marginTop: 2 },
   csNew:        { padding: 14 },
   csNewHead:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  csRemove:     { fontFamily: F.semibold, fontSize: 14, color: C.red },
-  tempBox:      { flexDirection: 'row', alignItems: 'baseline', backgroundColor: C.surface, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, minWidth: 96 },
-  tempBoxEmpty: { borderWidth: 1, borderColor: C.accent + '80' },
+  tempBox:      { flexDirection: 'row', alignItems: 'baseline', backgroundColor: C.surface, borderRadius: R.md, paddingHorizontal: 10, paddingVertical: 8, minWidth: 100, minHeight: 44 },
+  tempBoxEmpty: { borderWidth: 1, borderColor: alpha(C.accent, 0.5) },
   tempInput:    { fontFamily: F.numBold, fontSize: 20, color: C.text, minWidth: 40, textAlign: 'right', padding: 0, fontVariant: ['tabular-nums'] },
   tempUnit:     { fontFamily: F.regular, fontSize: 13, color: C.muted, marginLeft: 4 },
-  miniLabel:    { fontFamily: F.medium, fontSize: 12, color: C.textSoft, marginBottom: 4, marginTop: 8 },
-  miniInput:    { fontFamily: F.numMedium, backgroundColor: C.surface, borderRadius: 8, color: C.text, fontSize: 16, paddingVertical: 8, paddingHorizontal: 10, fontVariant: ['tabular-nums'] },
+  miniLabel:    { fontFamily: F.regular, fontSize: 12, color: C.textSoft, marginBottom: 4, marginTop: 6 },
+  miniInput:    { fontFamily: F.numMedium, backgroundColor: C.surface, borderRadius: R.sm, color: C.text, fontSize: 17, paddingVertical: 9, paddingHorizontal: 10, minHeight: 42, fontVariant: ['tabular-nums'] },
 });

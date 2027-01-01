@@ -1,45 +1,24 @@
 import { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { C, commonStyles, F } from '../lib/theme';
+import { C, F, R, alpha } from '../lib/theme';
+import { tick } from '../lib/feedback';
 import {
   POWDERS, Bullet, bulletDiameters, bulletsForDiameter, diameterLabel,
   suggestDiameter, computeSD,
 } from '../lib/reloadData';
 import { ManualCartridge, ManualBullet, ManualRow, points, range } from '../lib/manualData';
+import { Item } from './Form';
+import { PickerItem, Sheet, SheetGroup, SheetRow } from './Sheet';
 
-// ── Powder: text input with a filterable dropdown (still free-text) ───────────
+// ── Powder: a form row that opens a searchable list (any name can be typed) ───
+const POWDER_OPTIONS = POWDERS.map(p => ({ key: p, label: p }));
+
 export function PowderInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const q = (value || '').toLowerCase();
-  const matches = POWDERS.filter(p => p.toLowerCase().includes(q)).slice(0, 8);
-
   return (
-    <View style={{ marginBottom: 10 }}>
-      <Text style={commonStyles.label}>Powder</Text>
-      <View style={styles.row}>
-        <TextInput
-          style={[commonStyles.input, { flex: 1, marginBottom: 0 }]}
-          value={value}
-          onChangeText={v => { onChange(v); setOpen(true); }}
-          placeholder="Powder"
-          placeholderTextColor={C.muted}
-          onFocus={() => setOpen(true)}
-        />
-        <TouchableOpacity style={styles.chev} onPress={() => setOpen(o => !o)}>
-          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={C.muted} />
-        </TouchableOpacity>
-      </View>
-      {open && matches.length > 0 && (
-        <View style={styles.dropdown}>
-          {matches.map(p => (
-            <TouchableOpacity key={p} style={styles.option} onPress={() => { onChange(p); setOpen(false); }}>
-              <Text style={styles.optionText}>{p}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-    </View>
+    <PickerItem label="Powder" title="Powder" value={value} placeholder="Choose"
+      options={POWDER_OPTIONS} selected={value || null} onSelect={onChange}
+      searchable searchPlaceholder="Search, or type a powder name" onCustom={onChange} />
   );
 }
 
@@ -58,38 +37,32 @@ export function BulletLibrary({ caliber, onPick }: { caliber?: string; onPick: (
   const list = bulletsForDiameter(dia);
 
   return (
-    <View style={styles.lib}>
-      <TouchableOpacity style={styles.libHead} onPress={() => setOpen(o => !o)}>
-        <Ionicons name="library-outline" size={16} color={C.accent} />
-        <Text style={styles.libTitle}>Bullet Library</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={C.muted} />
-      </TouchableOpacity>
-
-      {open && (
-        <View style={{ marginTop: 10 }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+    <>
+      <Item icon="library-outline" tint={C.accent} label="Bullet library" sub="Pick a bullet to fill in its name, weight and BC"
+        onPress={() => setOpen(true)} />
+      <Sheet visible={open} onClose={() => setOpen(false)} title="Bullet library"
+        header={
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.calScroll}
+            contentContainerStyle={{ paddingHorizontal: 16 }} keyboardShouldPersistTaps="handled">
             {dias.map(d => (
-              <TouchableOpacity key={d} style={[styles.calChip, dia === d && styles.calChipOn]} onPress={() => setDia(d)}>
+              <TouchableOpacity key={d} style={[styles.calChip, dia === d && styles.calChipOn]} activeOpacity={0.7}
+                onPress={() => { tick(); setDia(d); }} accessibilityRole="button" accessibilityState={{ selected: dia === d }}>
                 <Text style={[styles.calChipText, dia === d && styles.calChipTextOn]}>{diameterLabel(d)}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
-
+        }>
+        <SheetGroup>
           {list.map((b, i) => (
-            <TouchableOpacity key={i} style={styles.bRow} onPress={() => { onPick(b); setOpen(false); }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.bName}>{b.weight}gr · {b.mfr} {b.model}</Text>
-                <Text style={styles.bSpec}>
-                  {b.bcG1 != null ? `G1 ${b.bcG1}` : ''}{b.bcG7 != null ? `  ·  G7 ${b.bcG7}` : ''}
-                  {`  ·  SD ${computeSD(b.weight, b.diameter)}`}
-                </Text>
-              </View>
-              <Ionicons name="add-circle-outline" size={20} color={C.green} />
-            </TouchableOpacity>
+            <SheetRow key={`${b.mfr}-${b.model}-${b.weight}-${i}`} first={i === 0}
+              label={`${b.weight} gr ${b.mfr} ${b.model}`}
+              sub={[b.bcG1 != null ? `G1 ${b.bcG1}` : '', b.bcG7 != null ? `G7 ${b.bcG7}` : '', `SD ${computeSD(b.weight, b.diameter)}`].filter(Boolean).join(' · ')}
+              onPress={() => { onPick(b); setOpen(false); }} />
           ))}
-        </View>
-      )}
-    </View>
+        </SheetGroup>
+        {list.length === 0 ? <Text style={styles.none}>No bullets listed for this caliber yet. Type the bullet in by hand.</Text> : null}
+      </Sheet>
+    </>
   );
 }
 
@@ -106,7 +79,7 @@ export function ManualDataCard({ cartridge: c, bullet: b, row, charge, onPowder,
   return (
     <View style={styles.md}>
       <View style={styles.libHead}>
-        <Ionicons name="book-outline" size={16} color={C.accent} />
+        <Ionicons name="book-outline" size={17} color={C.accent} />
         <Text style={styles.libTitle}>{c.source} · {c.name}</Text>
       </View>
       <Text style={styles.mdSub}>{b.weight} gr {b.mfr} {b.model}{spec ? `  ·  ${spec}` : ''}</Text>
@@ -129,7 +102,7 @@ export function ManualDataCard({ cartridge: c, bullet: b, row, charge, onPowder,
           </View>
           {over && <Text style={styles.mdWarn}>{charge} gr is above the published max of {rg.max.charge.toFixed(1)} gr.</Text>}
           <View style={styles.mdBtns}>
-            <TouchableOpacity style={styles.mdBtn} onPress={onLadder}><Text style={styles.mdBtnText}>Plan ladder start→max</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.mdBtn} onPress={onLadder}><Text style={styles.mdBtnText}>Plan a ladder from start to max</Text></TouchableOpacity>
             <TouchableOpacity style={styles.mdBtn} onPress={onCaseData}><Text style={styles.mdBtnText}>Fill case data</Text></TouchableOpacity>
           </View>
         </>
@@ -156,35 +129,31 @@ export function ManualDataCard({ cartridge: c, bullet: b, row, charge, onPowder,
 }
 
 const styles = StyleSheet.create({
-  row:        { flexDirection: 'row', alignItems: 'center' },
-  chev:       { paddingHorizontal: 8, paddingVertical: 8, marginLeft: 4 },
-  dropdown:   { backgroundColor: C.surface, borderWidth: 1, borderColor: C.borderHi, borderRadius: 6, marginTop: 4, overflow: 'hidden' },
-  option:     { paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: C.border },
-  optionText: { fontFamily: F.regular, color: C.text, fontSize: 14 },
+  calScroll:  { flexGrow: 0, marginBottom: 10 },
+  calChip:    { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: C.sheetCard, marginRight: 8, minHeight: 36, justifyContent: 'center' },
+  calChipOn:  { backgroundColor: alpha(C.accent, 0.2) },
+  calChipText:   { color: C.textSoft, fontSize: 15, fontFamily: F.medium },
+  calChipTextOn: { color: C.accent, fontFamily: F.semibold },
+  none:       { fontFamily: F.regular, fontSize: 15, color: C.textSoft, textAlign: 'center', paddingVertical: 24, lineHeight: 21 },
 
-  lib:        { backgroundColor: C.surface, borderWidth: 1, borderColor: C.borderHi, borderRadius: 8, padding: 12, marginBottom: 12 },
   libHead:    { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  libTitle:   { color: C.accent, fontSize: 13, fontFamily: F.bold, flex: 1 },
-  calChip:    { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, marginRight: 8 },
-  calChipOn:  { backgroundColor: C.accent + '22', borderColor: C.accent },
-  calChipText:   { color: C.muted, fontSize: 12, fontFamily: F.semibold },
-  calChipTextOn: { color: C.accent },
-  bRow:       { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.border },
-  bName:      { color: C.text, fontSize: 14, fontFamily: F.semibold },
-  bSpec:      { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginTop: 2 },
+  libTitle:   { color: C.text, fontSize: 15, fontFamily: F.bold, flex: 1 },
+  bRow:       { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, minHeight: 46, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
+  bName:      { color: C.text, fontSize: 16, fontFamily: F.semibold },
+  bSpec:      { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 2 },
 
-  md:         { backgroundColor: C.surface, borderWidth: 1, borderColor: C.borderHi, borderRadius: 8, padding: 12, marginBottom: 12 },
-  mdSub:      { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginTop: 4 },
-  mdRange:    { color: C.text, fontSize: 14, fontFamily: F.semibold, marginTop: 10 },
-  mdHint:     { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 10, marginBottom: 2 },
-  mdChips:    { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
-  mdChip:     { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, alignItems: 'center' },
-  mdChipMax:  { borderColor: C.red, backgroundColor: C.red + '18' },
-  mdChipGr:   { color: C.text, fontSize: 14, fontFamily: F.bold, fontVariant: ['tabular-nums'] },
-  mdChipFps:  { fontFamily: F.regular, color: C.muted, fontSize: 11, marginTop: 1 },
-  mdWarn:     { color: C.red, fontSize: 13, fontFamily: F.semibold, marginTop: 8 },
-  mdBtns:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  mdBtn:      { backgroundColor: C.accent + '22', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  mdBtnText:  { color: C.accent, fontFamily: F.bold, fontSize: 13 },
-  mdFoot:     { fontFamily: F.regular, color: C.muted, fontSize: 11, marginTop: 10 },
+  md:         { backgroundColor: C.card, borderRadius: R.lg, padding: 14, marginTop: 12 },
+  mdSub:      { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  mdRange:    { color: C.text, fontSize: 15, fontFamily: F.semibold, marginTop: 10, lineHeight: 21 },
+  mdHint:     { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 10, marginBottom: 4 },
+  mdChips:    { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  mdChip:     { paddingHorizontal: 12, paddingVertical: 7, borderRadius: R.md, backgroundColor: C.surface, alignItems: 'center', minWidth: 58, minHeight: 44, justifyContent: 'center' },
+  mdChipMax:  { backgroundColor: alpha(C.red, 0.16) },
+  mdChipGr:   { color: C.text, fontSize: 16, fontFamily: F.numBold, fontVariant: ['tabular-nums'] },
+  mdChipFps:  { fontFamily: F.regular, color: C.textSoft, fontSize: 11, marginTop: 1 },
+  mdWarn:     { color: C.red, fontSize: 14, fontFamily: F.semibold, marginTop: 10, lineHeight: 19 },
+  mdBtns:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  mdBtn:      { backgroundColor: alpha(C.accent, 0.16), borderRadius: R.md, paddingHorizontal: 14, paddingVertical: 10, minHeight: 40, justifyContent: 'center' },
+  mdBtnText:  { color: C.accent, fontFamily: F.semibold, fontSize: 15 },
+  mdFoot:     { fontFamily: F.regular, color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 },
 });

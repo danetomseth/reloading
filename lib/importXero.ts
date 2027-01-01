@@ -1,3 +1,4 @@
+import { todayYmd } from './dates';
 import { Rifle, Load, uid } from './supabase';
 import { assignCodes, cleanCode, findLoadByRef, normId } from './loadIds';
 
@@ -52,7 +53,7 @@ function toIsoDate(raw: string): string {
   // fallback: try to find an ISO date already present
   const iso = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return iso[0];
-  return new Date().toISOString().slice(0, 10);
+  return todayYmd();
 }
 
 // ── Parser ────────────────────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ export function parseShotView(text: string): ParsedXero {
   }
 
   r.count = r.shots.length;
-  r.isoDate = r.rawDate ? toIsoDate(r.rawDate) : new Date().toISOString().slice(0, 10);
+  r.isoDate = r.rawDate ? toIsoDate(r.rawDate) : todayYmd();
 
   // split "25CM - 8905" (old lot naming) or "25CM-007" (load ID) into rifle + load parts
   const dash = r.name.split(/\s*-\s*/);

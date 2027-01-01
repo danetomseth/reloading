@@ -9,7 +9,8 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { startSync } from '../lib/cache';
 import { C, FONTS, isDark, F } from '../lib/theme';
-import { AppMode, getMode } from '../lib/mode';
+import { shouldOpenOnRange } from '../lib/prefs';
+import { ToastHost } from '../components/Toast';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -25,7 +26,7 @@ export default function RootLayout() {
   const router = useRouter();
   const [fontsLoaded, fontError] = useFonts(FONTS);
   const fontsReady = fontsLoaded || !!fontError;
-  const [mode, setModeState] = useState<AppMode | null | undefined>(undefined);
+  const [openOnRange, setOpenOnRange] = useState<boolean | undefined>(undefined);
   const routed = useRef(false);
 
   useEffect(() => {
@@ -85,23 +86,23 @@ export default function RootLayout() {
     else if (session && onLogin) router.replace('/');
   }, [ready, session, everSignedIn, segments, fontsReady]);
 
-  useEffect(() => { getMode().then(setModeState); }, []);
+  useEffect(() => { shouldOpenOnRange().then(setOpenOnRange); }, []);
 
   // keep a full copy of the data on the phone and push offline edits when back online
   useEffect(() => {
     if (ready && (session || everSignedIn)) startSync();
   }, [ready, session, everSignedIn]);
 
-  // once per launch (and after each sign-in): open Field mode if that's what
-  // was used last, or ask which mode to use the first time
+  // once per launch: reopen on the Range tab if that's where the app was left,
+  // so at the firing line it comes back to the dope
   useEffect(() => {
-    if (!ready || everSignedIn === null || !fontsReady || mode === undefined || routed.current) return;
+    if (!ready || everSignedIn === null || !fontsReady || openOnRange === undefined || routed.current) return;
     if (!session && !everSignedIn) return;
     if (segments[0] === 'login') return;
     routed.current = true;
-    if (mode === 'field') router.replace('/field' as any);
-    else if (mode === null) router.replace('/mode' as any);
-  }, [ready, everSignedIn, fontsReady, mode, session, segments]);
+    const atHome = segments[0] === '(tabs)' && segments.length === 1;
+    if (openOnRange && atHome) router.replace('/range' as any);
+  }, [ready, everSignedIn, fontsReady, openOnRange, session, segments]);
 
   if (!fontsReady) return null;
 
@@ -120,9 +121,8 @@ export default function RootLayout() {
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ headerShown: false }} />
-        <Stack.Screen name="field" options={{ headerShown: false, gestureEnabled: false }} />
-        <Stack.Screen name="mode" options={{ headerShown: false, gestureEnabled: false }} />
       </Stack>
+      <ToastHost />
     </GestureHandlerRootView>
   );
 }

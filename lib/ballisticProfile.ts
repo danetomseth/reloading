@@ -9,6 +9,7 @@ import { Atmosphere, pressureAtAltitude } from './ballistics/atmosphere';
 import type { Conditions, RifleSetup, SolveInput } from './ballistics/solver';
 import type { AngleUnit, TempPoint } from './ballistics/truing';
 import type { PlottedGroup } from './groups';
+import { todayYmd } from './dates';
 
 export type TruingLogEntry = { date: string; step: 'mv' | 'bc' | 'drop' | 'reset'; summary: string };
 
@@ -166,7 +167,7 @@ export const writeProfile = (p: BallisticProfile) => JSON.stringify(p);
 
 export const appendLog = (p: BallisticProfile, step: TruingLogEntry['step'], summary: string): BallisticProfile => ({
   ...p,
-  log: [...(p.log ?? []), { date: new Date().toISOString().slice(0, 10), step, summary }].slice(-30),
+  log: [...(p.log ?? []), { date: todayYmd(), step, summary }].slice(-30),
 });
 
 // MV for today's powder temperature, plus any long-range correction.

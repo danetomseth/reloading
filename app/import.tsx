@@ -1,17 +1,21 @@
 import { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, StyleSheet } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { Ionicons } from '@expo/vector-icons';
 import { db, Rifle, Load, uid } from '../lib/supabase';
 import { cachedList } from '../lib/cache';
-import { C, commonStyles, F } from '../lib/theme';
+import { C, F, HIT, R, alpha } from '../lib/theme';
+import { Button, Card, Chips, IconTile, Note } from '../components/Form';
+import { Page } from '../components/Screen';
+import { longDate } from '../lib/metrics';
 import {
   parseShotView, ParsedXero, matchRifle, matchLoad, alreadyImported,
   buildNewLoad, mergeIntoLoad, MATCH_THRESHOLD,
 } from '../lib/importXero';
 import { allIds, assignCodes, findLoadByRef, nextLoadId, normId, parseLoadId, rifleOf } from '../lib/loadIds';
+import { success } from '../lib/feedback';
 
 const NEW = '__new__';
 
@@ -78,6 +82,7 @@ export default function Import() {
         // skip unreadable files silently; others still import
       }
     }
+    if (next.length === 0) setResult('Nothing to import: none of those files looked like a Garmin ShotView CSV.');
     setItems(prev => [...prev, ...next]);
   };
 
@@ -154,147 +159,133 @@ export default function Import() {
 
     setBusy(false);
     const parts = [
-      created ? `${created} new reload${created > 1 ? 's' : ''}` : '',
-      merged ? `${merged} merged` : '',
+      created ? `${created} new load${created > 1 ? 's' : ''}` : '',
+      merged ? `${merged} added to existing loads` : '',
       rifleAdds ? `${rifleAdds} new rifle${rifleAdds > 1 ? 's' : ''}` : '',
       skipped ? `${skipped} skipped (already imported)` : '',
       failed ? `${failed} failed` : '',
     ].filter(Boolean);
-    setResult(parts.length ? parts.join(' · ') : 'Nothing to import');
+    setResult(parts.length ? parts.join(', ') : 'Nothing to import');
+    if (created || merged) success();
     setItems([]);
   };
 
+  const goodResult = !!result && result !== 'Nothing to import' && !/failed/.test(result);
+
   return (
     <>
-      <Stack.Screen options={{ title: 'Import Chrono Data' }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
-        <Text style={styles.intro}>
-          Import Garmin Xero / ShotView CSV exports. Each file adds its velocity, SD and ES to a reload
-          as a chrono session — powder, bullet and charge stay blank for you to fill in. Name Xero sessions
-          with the load ID (like 25CM-007) and each file lands on that load.
-        </Text>
-
-        <TouchableOpacity style={styles.pickBtn} onPress={pick} disabled={!ready || busy}>
-          <Ionicons name="folder-open-outline" size={18} color={C.accent} />
-          <Text style={styles.pickText}>{ready ? 'Choose CSV file(s)' : 'Loading…'}</Text>
-        </TouchableOpacity>
-
-        {result && (
-          <View style={styles.resultCard}>
-            <Ionicons name="checkmark-circle" size={18} color={C.green} />
-            <Text style={styles.resultText}>{result}</Text>
+      <Stack.Screen options={{ title: 'Import chronograph files' }} />
+      <Page footer={items.length > 0 ? (
+        <Button label={`Import ${items.length} session${items.length > 1 ? 's' : ''}`} onPress={runImport} loading={busy} style={{ marginTop: 0 }} />
+      ) : result ? (
+        <Button label="Done" onPress={() => router.back()} style={{ marginTop: 0 }} />
+      ) : undefined}>
+        <Card style={{ marginTop: 4 }}>
+          <View style={styles.introHead}>
+            <IconTile icon="cloud-download-outline" size={40} />
+            <Text style={styles.introTitle}>Garmin Xero and ShotView</Text>
           </View>
-        )}
+          {[
+            'In the ShotView app, export a session as a CSV file.',
+            'Choose the files here. Each one adds its velocity, SD and ES to a load as a chrono session.',
+            'Name the session with the load ID, like 25CM-007, and it lands on that load by itself.',
+          ].map((t, i) => (
+            <View key={i} style={styles.step}>
+              <Text style={styles.stepNum}>{i + 1}</Text>
+              <Text style={styles.stepText}>{t}</Text>
+            </View>
+          ))}
+        </Card>
+
+        <Button label={ready ? (items.length ? 'Add more files' : 'Choose CSV files') : 'Loading…'} icon="folder-open-outline"
+          kind={items.length ? 'tinted' : 'primary'} onPress={pick} disabled={!ready || busy} />
+
+        {result ? (
+          <Note tone={goodResult ? 'good' : 'warn'}>{result}</Note>
+        ) : null}
 
         {items.map(it => {
           const p = it.parsed;
           return (
-            <View key={it.key} style={commonStyles.card}>
+            <Card key={it.key} style={{ marginTop: 14 }}>
               <View style={styles.cardHead}>
-                <Text style={styles.cardTitle}>{p.name || it.fileName}</Text>
-                <TouchableOpacity onPress={() => remove(it.key)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Ionicons name="close" size={18} color={C.muted} />
+                <Text style={styles.cardTitle} numberOfLines={2}>{p.name || it.fileName}</Text>
+                <TouchableOpacity onPress={() => remove(it.key)} hitSlop={HIT} accessibilityRole="button" accessibilityLabel="Leave this file out">
+                  <Ionicons name="close-circle" size={22} color={C.muted} />
                 </TouchableOpacity>
               </View>
+              <Text style={styles.date}>{[longDate(p.isoDate), p.lotPart ? `lot ${p.lotPart}` : ''].filter(Boolean).join(' · ')}</Text>
 
               <View style={styles.stats}>
-                <Stat label="AVG" value={`${p.avg} fps`} color={C.green} />
+                <Stat label="Average" value={p.avg ? `${p.avg} fps` : ''} />
                 <Stat label="SD" value={p.sd} />
                 <Stat label="ES" value={p.es} />
-                <Stat label="SHOTS" value={String(p.count)} />
+                <Stat label="Shots" value={String(p.count)} />
               </View>
-              <Text style={styles.date}>{p.isoDate}{p.lotPart ? `  ·  lot ${p.lotPart}` : ''}</Text>
 
-              <Text style={styles.miniLabel}>RIFLE</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                <Chip
-                  label={`+ New "${it.rifleChoice === NEW ? (it.newRifleName || p.riflePart) : p.riflePart}"`}
-                  on={it.rifleChoice === NEW}
-                  onPress={() => setRifleChoice(it.key, NEW)}
-                />
-                {rifles.map(r => (
-                  <Chip key={r.id} label={r.name.trim()} on={it.rifleChoice === r.name} onPress={() => setRifleChoice(it.key, r.name)} />
-                ))}
-              </ScrollView>
+              <Text style={styles.miniLabel}>Rifle</Text>
+              <Chips
+                items={[
+                  { key: NEW, label: `New: ${it.rifleChoice === NEW ? (it.newRifleName || p.riflePart) : p.riflePart}` },
+                  ...rifles.map(r => ({ key: r.name, label: r.name.trim() })),
+                ]}
+                selected={it.rifleChoice} onSelect={k => setRifleChoice(it.key, k)} style={{ marginBottom: 8 }}
+              />
               {it.rifleChoice === NEW && (
                 <TextInput
-                  style={commonStyles.input}
+                  style={styles.nameInput}
                   value={it.newRifleName}
                   onChangeText={t => setNewName(it.key, t)}
                   placeholder="New rifle name"
                   placeholderTextColor={C.muted}
+                  autoCapitalize="words" returnKeyType="done"
                 />
               )}
 
-              <View style={[styles.destRow, { borderColor: it.dup ? C.orange + '55' : C.borderHi }]}>
+              <View style={styles.destRow}>
                 <Ionicons
-                  name={it.dup ? 'alert-circle-outline' : it.merge ? 'git-merge-outline' : 'add-circle-outline'}
-                  size={15}
+                  name={it.dup ? 'alert-circle' : it.merge ? 'git-merge-outline' : 'add-circle'}
+                  size={18}
                   color={it.dup ? C.orange : it.merge ? C.purple : C.green}
                 />
                 <Text style={styles.destText}>
                   {it.dup
-                    ? 'Already imported into this reload — will skip'
+                    ? 'Already imported into this load. It will be skipped.'
                     : it.merge
-                      ? `Merge into ${it.merge.load_id || `lot ${it.merge.lot_number}`}`
-                      : 'Create a new reload'}
+                      ? `Adds to ${it.merge.load_id || `lot ${it.merge.lot_number}`}`
+                      : 'Creates a new load'}
                 </Text>
               </View>
-            </View>
+            </Card>
           );
         })}
-
-        {items.length > 0 && (
-          <TouchableOpacity style={commonStyles.primaryBtn} onPress={runImport} disabled={busy}>
-            <Text style={commonStyles.primaryBtnText}>
-              {busy ? 'Importing…' : `Import ${items.length} session${items.length > 1 ? 's' : ''}`}
-            </Text>
-          </TouchableOpacity>
-        )}
-
-        {result && (
-          <TouchableOpacity style={styles.doneBtn} onPress={() => router.back()}>
-            <Text style={styles.doneText}>Done</Text>
-          </TouchableOpacity>
-        )}
-      </ScrollView>
+      </Page>
     </>
   );
 }
 
-const Stat = ({ label, value, color }: { label: string; value: string; color?: string }) => (
+const Stat = ({ label, value }: { label: string; value: string }) => (
   <View style={styles.stat}>
+    <Text style={styles.statValue} numberOfLines={1}>{value || '—'}</Text>
     <Text style={styles.statLabel}>{label}</Text>
-    <Text style={[styles.statValue, color ? { color } : null]}>{value || '—'}</Text>
   </View>
 );
 
-const Chip = ({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) => (
-  <TouchableOpacity style={[styles.chip, on && styles.chipOn]} onPress={onPress}>
-    <Text style={[styles.chipText, on && styles.chipTextOn]}>{label}</Text>
-  </TouchableOpacity>
-);
-
 const styles = StyleSheet.create({
-  intro:      { fontFamily: F.regular, color: C.textSoft, fontSize: 13, lineHeight: 19, marginBottom: 16 },
-  pickBtn:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.accent + '18', borderWidth: 1, borderColor: C.accent, borderRadius: 8, padding: 13 },
-  pickText:   { color: C.accent, fontFamily: F.bold, fontSize: 14 },
-  resultCard: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.green + '18', borderWidth: 1, borderColor: C.green + '55', borderRadius: 8, padding: 12, marginTop: 14 },
-  resultText: { fontFamily: F.regular, color: C.text, fontSize: 13, flex: 1 },
-  cardHead:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  cardTitle:  { color: C.text, fontSize: 15, fontFamily: F.bold, flex: 1 },
-  stats:      { flexDirection: 'row', gap: 16, marginBottom: 6 },
-  stat:       {},
-  statLabel:  { color: C.muted, fontSize: 9, fontFamily: F.bold, letterSpacing: 0.6 },
-  statValue:  { color: C.text, fontSize: 15, fontFamily: F.bold, marginTop: 1 },
-  date:       { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginBottom: 12 },
-  miniLabel:  { color: C.muted, fontSize: 9, fontFamily: F.bold, letterSpacing: 0.8, marginBottom: 6 },
-  chip:       { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface, marginRight: 8 },
-  chipOn:     { backgroundColor: C.accent + '22', borderColor: C.accent },
-  chipText:   { color: C.muted, fontSize: 12, fontFamily: F.semibold },
-  chipTextOn: { color: C.accent },
-  destRow:    { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 6, padding: 9, marginTop: 4 },
-  destText:   { fontFamily: F.regular, color: C.textSoft, fontSize: 12, flex: 1 },
-  doneBtn:    { padding: 14, alignItems: 'center', marginTop: 10 },
-  doneText:   { color: C.accent, fontFamily: F.bold, fontSize: 15 },
+  introHead:  { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
+  introTitle: { fontFamily: F.bold, fontSize: 18, color: C.text, flex: 1 },
+  step:       { flexDirection: 'row', gap: 10, marginTop: 8 },
+  stepNum:    { width: 22, height: 22, borderRadius: 11, overflow: 'hidden', backgroundColor: alpha(C.accent, 0.18), color: C.accent, fontFamily: F.numBold, fontSize: 13, textAlign: 'center', lineHeight: 22 },
+  stepText:   { flex: 1, fontFamily: F.regular, color: C.textSoft, fontSize: 15, lineHeight: 21 },
+  cardHead:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
+  cardTitle:  { color: C.text, fontSize: 18, fontFamily: F.bold, flex: 1 },
+  date:       { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 2 },
+  stats:      { flexDirection: 'row', backgroundColor: C.surface, borderRadius: R.md, paddingVertical: 10, marginTop: 12, marginBottom: 14 },
+  stat:       { flex: 1, alignItems: 'center', paddingHorizontal: 2 },
+  statValue:  { color: C.text, fontSize: 17, fontFamily: F.numBold, fontVariant: ['tabular-nums'] },
+  statLabel:  { color: C.textSoft, fontSize: 12, fontFamily: F.medium, marginTop: 1 },
+  miniLabel:  { color: C.textSoft, fontSize: 13, fontFamily: F.semibold, marginBottom: 8 },
+  nameInput:  { fontFamily: F.regular, backgroundColor: C.surface, borderRadius: R.md, color: C.text, fontSize: 16, paddingHorizontal: 12, paddingVertical: 11, minHeight: 46, marginBottom: 10 },
+  destRow:    { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  destText:   { fontFamily: F.medium, color: C.textSoft, fontSize: 14, flex: 1, lineHeight: 19 },
 });

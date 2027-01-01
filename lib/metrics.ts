@@ -1,6 +1,7 @@
 // Small display helpers shared by the list and detail screens.
 import type { Load } from './supabase';
 import { num } from './ballisticProfile';
+import { fromYmd, toYmd, todayYmd } from './dates';
 
 export const RANK: Record<string, number> = { proven: 3, promising: 2, testing: 1, retired: 0 };
 
@@ -15,6 +16,20 @@ export function parseDate(s?: string | null): Date | null {
 export const shortDate = (s?: string | null) => { const d = parseDate(s); return d ? `${MONTHS[d.getMonth()]} ${d.getDate()}` : (s || ''); };
 export const longDate = (s?: string | null) => { const d = parseDate(s); return d ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` : (s || ''); };
 export const monthLabel = (s?: string | null) => { const d = parseDate(s); return d ? `${FULL[d.getMonth()]} ${d.getFullYear()}` : 'Undated'; };
+
+export { toYmd, todayYmd, fromYmd };
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// "Today", "Yesterday", "Saturday, Dec 27" or "Dec 27, 2025" for another year
+export function friendlyDate(s?: string | null): string {
+  const d = fromYmd(s) ?? parseDate(s);
+  if (!d) return s || '';
+  const now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime()) / 86400000);
+  if (days === 0) return `Today, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  if (days === 1) return `Yesterday, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  if (d.getFullYear() !== now.getFullYear()) return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  return `${DAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
 
 // group size normalized by distance, so loads shot at different ranges compare
 export const groupMoa = (groupIn?: string | null, distYd?: string | null): number | null => {

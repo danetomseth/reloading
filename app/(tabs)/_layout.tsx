@@ -2,20 +2,27 @@ import { Tabs } from 'expo-router';
 import { StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, F, isDark } from '../../lib/theme';
+import { tick } from '../../lib/feedback';
+import { rememberTab } from '../../lib/prefs';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
+// Bench on the left (rifles, loads), firing line on the right (range, log).
 const tabs: { name: string; title: string; icon: IconName; iconOn: IconName; header?: boolean }[] = [
-  { name: 'index',      title: 'Home',       icon: 'home-outline',      iconOn: 'home', header: false },
-  { name: 'rifles',     title: 'Rifles',     icon: 'locate-outline',    iconOn: 'locate' },
-  { name: 'reloads',    title: 'Loads',      icon: 'layers-outline',    iconOn: 'layers' },
-  { name: 'fieldlog',   title: 'Field log',  icon: 'clipboard-outline', iconOn: 'clipboard' },
-  { name: 'ballistics', title: 'Ballistics', icon: 'analytics-outline', iconOn: 'analytics' },
+  { name: 'index',    title: 'Home',      icon: 'home-outline',        iconOn: 'home', header: false },
+  { name: 'rifles',   title: 'Rifles',    icon: 'locate-outline',      iconOn: 'locate' },
+  { name: 'reloads',  title: 'Loads',     icon: 'layers-outline',      iconOn: 'layers' },
+  { name: 'range',    title: 'Range',     icon: 'speedometer-outline', iconOn: 'speedometer', header: false },
+  { name: 'fieldlog', title: 'Field log', icon: 'clipboard-outline',   iconOn: 'clipboard' },
 ];
 
 export default function TabLayout() {
   return (
     <Tabs
+      screenListeners={({ route }) => ({
+        focus: () => { rememberTab(route.name); },
+        tabPress: () => { tick(); },
+      })}
       screenOptions={{
         tabBarStyle: { backgroundColor: isDark ? '#000000' : C.card, borderTopColor: C.line, borderTopWidth: StyleSheet.hairlineWidth },
         tabBarActiveTintColor: C.accent,
