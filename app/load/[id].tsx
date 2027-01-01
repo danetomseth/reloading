@@ -21,7 +21,7 @@ import { PlottedGroup, groupStats, inchesToMoa, pooledPrecision } from '../../li
 import { tempSensitivity } from '../../lib/ballistics/truing';
 import {
   Badge, Button, Disclosure, EmptyState, Fact, HeaderButton, InputItem, Item, Note, NotesInput, QuickActions, Row, Section,
-  Segment, StatStrip, Table, ToggleItem,
+  Segment, StatStrip, Table, ToggleItem, WEB_SWITCH,
 } from '../../components/Form';
 import { DateBox, OptionSheet, PickerItem } from '../../components/Sheet';
 import { Page } from '../../components/Screen';
@@ -302,7 +302,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
             { label: 'SD', value: load.sd || '—' },
             { label: 'ES', value: load.es || '—' },
             moa != null
-              ? { label: 'Group', value: moa.toFixed(2), sub: `MOA · ${load.group_size}" @ ${load.distance}` }
+              ? { label: 'Group', value: moa.toFixed(2), sub: `MOA · ${load.group_size}" at ${load.distance} yd` }
               : { label: 'Group', value: load.group_size || '—', sub: load.group_size ? 'in' : undefined },
           ]} />
         ) : (
@@ -653,7 +653,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
         {rec && (rec.suggestions.length > 0 || rec.notes.length > 0) && (
           <View style={st.recCard}>
             <View style={st.recHead}>
-              <Ionicons name="bulb-outline" size={18} color={C.orange} />
+              <Ionicons name="bulb-outline" size={18} color={C.accent} />
               <Text style={st.recTitle}>{rec.title}</Text>
             </View>
             {rec.detail ? <Text style={st.recDetail}>{rec.detail}</Text> : null}
@@ -754,7 +754,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
         <Disclosure title="Ladder test" initiallyOpen={ladderOn} plain summary={ladderOn ? `${ladder.length} charges` : 'Off'}>
           <View style={st.switchRow}>
             <Text style={Type.body}>Record a ladder</Text>
-            <Switch value={ladderOn} onValueChange={toggleLadder} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} />
+            <Switch value={ladderOn} onValueChange={toggleLadder} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} {...WEB_SWITCH} />
           </View>
           {ladderOn && (
             <>
@@ -845,7 +845,7 @@ const st = StyleSheet.create({
   heroRifle:   { color: C.accent, fontSize: 15, fontFamily: F.semibold },
   idBox:       { backgroundColor: C.card, borderRadius: R.lg, padding: 16, flexDirection: 'row', alignItems: 'center' },
   idText:      { fontFamily: F.numBold, color: C.text, fontSize: 32, letterSpacing: 0.6, marginBottom: 2, fontVariant: ['tabular-nums'] },
-  recCard:     { backgroundColor: alpha(C.orange, 0.1), borderRadius: R.lg, padding: 14, marginTop: 14 },
+  recCard:     { backgroundColor: alpha(C.accent, 0.12), borderRadius: R.lg, padding: 14, marginTop: 14 },
   recHead:     { flexDirection: 'row', alignItems: 'center', gap: 8 },
   recTitle:    { color: C.text, fontSize: 16, fontFamily: F.bold, flex: 1 },
   recDetail:   { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 3, marginBottom: 6, lineHeight: 19 },
@@ -853,11 +853,11 @@ const st = StyleSheet.create({
   recLabel:    { fontFamily: F.regular, color: C.textSoft, fontSize: 14, width: 112 },
   recValue:    { color: C.text, fontSize: 16, fontFamily: F.semibold, flex: 1 },
   recWas:      { color: C.muted, fontSize: 13, fontFamily: F.regular },
-  recUseBtn:   { backgroundColor: alpha(C.orange, 0.18), borderRadius: 14, paddingHorizontal: 14, paddingVertical: 6 },
-  recUse:      { color: C.orange, fontFamily: F.bold, fontSize: 14 },
+  recUseBtn:   { backgroundColor: alpha(C.accent, 0.2), borderRadius: 16, paddingHorizontal: 16, paddingVertical: 7 },
+  recUse:      { color: C.accent, fontFamily: F.bold, fontSize: 15 },
   recNote:     { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 6, lineHeight: 19 },
-  recAll:      { marginTop: 10, alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: R.md, backgroundColor: alpha(C.orange, 0.18) },
-  recAllText:  { color: C.orange, fontFamily: F.bold, fontSize: 15 },
+  recAll:      { marginTop: 10, alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: R.md, backgroundColor: alpha(C.accent, 0.2) },
+  recAllText:  { color: C.accent, fontFamily: F.bold, fontSize: 15 },
   coalRow:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
   coalChip:    { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 20, backgroundColor: C.surface, minHeight: 38 },
   coalChipOn:  { backgroundColor: alpha(C.accent, 0.18) },

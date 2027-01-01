@@ -5,16 +5,20 @@
 // load (id may be 'none') only keeps a copy if the user wants.
 import { useEffect, useMemo, useState } from 'react';
 import {
-  View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, TouchableOpacity, Image, Pressable,
+  View, Text, StyleSheet, Alert, ActivityIndicator, TouchableOpacity, Image, Pressable,
   GestureResponderEvent, useWindowDimensions, ActionSheetIOS, Platform,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { db, Load, Rifle, uid } from '../../lib/supabase';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { C, F, Type, commonStyles } from '../../lib/theme';
+import { C, F, R, Type, alpha, commonStyles } from '../../lib/theme';
 import { Button, Chips, EmptyState, HeaderButton, InputItem, Item, Note, Section, StatStrip, ToggleItem } from '../../components/Form';
 import { Line } from '../../components/Visuals';
+import { Page } from '../../components/Screen';
+import { toast } from '../../components/Toast';
+import { todayYmd } from '../../lib/dates';
+import { success, tick } from '../../lib/feedback';
 import { rifleOf } from '../../lib/loadIds';
 import { bulletDiameter, num, scopeUnit } from '../../lib/ballisticProfile';
 import { fromMil } from '../../lib/ballistics/truing';
@@ -135,7 +139,7 @@ export default function MeasureScreen() {
   };
 
   // ── editing ────────────────────────────────────────────────────────────────
-  const commit = (next: Pt[]) => { setHistory(h => [...h, holes]); setHoles(next); };
+  const commit = (next: Pt[]) => { tick(); setHistory(h => [...h, holes]); setHoles(next); };
   const undo = () => {
     if (!history.length) return;
     setHoles(history[history.length - 1]);
@@ -198,12 +202,12 @@ export default function MeasureScreen() {
   const save = async () => {
     if (!stats || stats.n < 2) return;
     if (forSession) sendGroupMeasured({ es: stats.es, mr: stats.mr, distanceYd: dist, n: stats.n });
-    if (!load || !saveToLoad) { router.back(); return; }
+    if (!load || !saveToLoad) { success(); toast('Group size added to your session'); router.back(); return; }
     setSaving(true);
     let raw: Record<string, unknown> = {};
     try { raw = load.ballistics ? JSON.parse(load.ballistics) : {}; } catch { raw = {}; }
     const group: PlottedGroup = {
-      id: uid(), date: new Date().toISOString().slice(0, 10), distanceYd: dist, shots: shotsIn,
+      id: uid(), date: todayYmd(), distanceYd: dist, shots: shotsIn,
       note: aim ? 'Measured from photo' : 'Measured from photo (no aim point)',
     };
     const groups = Array.isArray(raw.groups) ? (raw.groups as PlottedGroup[]) : [];
@@ -215,6 +219,8 @@ export default function MeasureScreen() {
       Alert.alert('Save failed', err.message + (/column/i.test(err.message) ? '\n\nRun supabase-migration-ids-ballistics.sql first.' : ''));
       return;
     }
+    success();
+    toast(forSession ? 'Group size added to your session' : `Group saved to ${load.load_id || 'the load'}`);
     router.back();
   };
 
@@ -247,7 +253,7 @@ export default function MeasureScreen() {
     return (
       <>
         {header}
-        <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+        <Page>
           <EmptyState icon="scan-outline" title={error.title} body={error.body} action="Try another photo" onAction={restart} />
           {session && session.overview.groups.length > 1 && (
             <Section title="Or measure another group on this photo" plain>
@@ -255,7 +261,7 @@ export default function MeasureScreen() {
                 selected={measured ? String(measured.group) : null} onSelect={key => pickGroup(Number(key), true)} />
             </Section>
           )}
-        </ScrollView>
+        </Page>
       </>
     );
   }
@@ -268,7 +274,7 @@ export default function MeasureScreen() {
     return (
       <>
         {header}
-        <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+        <Page footer={<Button label={forSession ? 'Use for this session' : 'Save group'} onPress={save} loading={saving} disabled={!stats || stats.n < 2} style={{ marginTop: 0 }} />}>
           {groups.length > 1 && (
             <>
               <Text style={[Type.caption, { marginBottom: 8 }]}>{`${groups.length} groups on this target, numbered left to right, top to bottom.`}</Text>
@@ -283,7 +289,7 @@ export default function MeasureScreen() {
             <Image source={{ uri: measured.crop.uri }} style={{ width: dispW, height: dispH }} />
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               {segments.map((g, i) => (
-                <Line key={`g${i}`} x1={g.x1 * k} y1={g.y1 * k} x2={g.x2 * k} y2={g.y2 * k} color={C.teal + '70'} th={1} />
+                <Line key={`g${i}`} x1={g.x1 * k} y1={g.y1 * k} x2={g.x2 * k} y2={g.y2 * k} color={alpha(C.teal, 0.45)} th={1} />
               ))}
               {stats && stats.n >= 2 && cpx && (
                 <View style={[st.mrRing, {
@@ -358,9 +364,8 @@ export default function MeasureScreen() {
             {saveToLoad ? <ToggleItem label="Use as this load's group result" value={setResult} onChange={setSetResult} /> : null}
           </Section>
 
-          <Button label={saving ? 'Saving…' : forSession ? 'Use for this session' : 'Save group'} onPress={save} disabled={saving || !stats || stats.n < 2} />
-          <Button kind="secondary" label="Measure another photo" onPress={restart} />
-        </ScrollView>
+          <Button kind="secondary" icon="camera-outline" label="Measure another photo" onPress={restart} />
+        </Page>
       </>
     );
   }
@@ -369,7 +374,7 @@ export default function MeasureScreen() {
   return (
     <>
       {header}
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+      <Page>
         <View style={st.hero}>
           <View style={st.heroIcon}><Ionicons name="scan-outline" size={26} color={C.accent} /></View>
           <Text style={[Type.headline, { marginTop: 12 }]}>{`${load?.load_id || (forSession ? 'Session' : 'Load')}: measure a group`}</Text>
@@ -386,8 +391,8 @@ export default function MeasureScreen() {
           <InputItem label="Bullet diameter" value={dia} onChange={setDia} unit="in" />
         </Section>
 
-        <Button label="Take photo" onPress={() => run('camera')} disabled={!available} />
-        <Button kind="secondary" label="Choose from library" onPress={() => run('library')} disabled={!available} />
+        <Button icon="camera" label="Take a photo" onPress={() => run('camera')} disabled={!available} />
+        <Button kind="secondary" icon="images-outline" label="Choose from your photos" onPress={() => run('library')} disabled={!available} />
 
         <Section title="For the best result" plain>
           <Tip icon="phone-portrait-outline" text="Hold the phone square to the target, with the grid filling most of the frame." />
@@ -395,7 +400,7 @@ export default function MeasureScreen() {
           <Tip icon="sunny-outline" text="Even light, no shadow across the paper, lines in focus." />
           <Tip icon="apps-outline" text="Several groups on one target are fine; you’ll pick which to measure." />
         </Section>
-      </ScrollView>
+      </Page>
     </>
   );
 }
@@ -405,8 +410,9 @@ function Tool({ icon, label, onPress, disabled, active }: {
 }) {
   const color = disabled ? C.muted : active ? C.onAccent : C.accent;
   return (
-    <TouchableOpacity style={[st.tool, active && st.toolOn]} disabled={disabled} onPress={onPress}>
-      <Ionicons name={icon} size={16} color={color} />
+    <TouchableOpacity style={[st.tool, active && st.toolOn, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => { tick(); onPress(); }}
+      hitSlop={{ top: 4, bottom: 4 }} accessibilityRole="button" accessibilityState={{ selected: !!active, disabled: !!disabled }}>
+      <Ionicons name={icon} size={18} color={color} />
       <Text style={[st.toolText, { color }]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -422,9 +428,9 @@ function Tip({ icon, text }: { icon: React.ComponentProps<typeof Ionicons>['name
 }
 
 const st = StyleSheet.create({
-  hero:       { alignItems: 'center', backgroundColor: C.card, borderRadius: 14, padding: 20, marginBottom: 6 },
-  heroIcon:   { width: 52, height: 52, borderRadius: 26, backgroundColor: C.accent + '22', alignItems: 'center', justifyContent: 'center' },
-  photo:      { borderRadius: 12, overflow: 'hidden', backgroundColor: '#111' },
+  hero:       { alignItems: 'center', backgroundColor: C.card, borderRadius: R.lg, padding: 20, marginTop: 4, marginBottom: 6 },
+  heroIcon:   { width: 52, height: 52, borderRadius: 26, backgroundColor: alpha(C.accent, 0.14), alignItems: 'center', justifyContent: 'center' },
+  photo:      { borderRadius: R.md, overflow: 'hidden', backgroundColor: '#111', marginTop: 4 },
   ring:       { position: 'absolute', borderWidth: 2, borderColor: C.accent },
   tag:        { position: 'absolute', minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
   tagText:    { fontFamily: F.numBold, fontSize: 11, color: C.onAccent },
@@ -434,9 +440,9 @@ const st = StyleSheet.create({
   banner:     { position: 'absolute', top: 10, alignSelf: 'center', backgroundColor: '#000000b0', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 },
   bannerText: { fontFamily: F.semibold, color: '#fff', fontSize: 14 },
   tools:      { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 6 },
-  tool:       { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 16, backgroundColor: C.surface },
+  tool:       { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, minHeight: 40, borderRadius: 20, backgroundColor: C.surface },
   toolOn:     { backgroundColor: C.accent },
-  toolText:   { fontFamily: F.semibold, fontSize: 14 },
+  toolText:   { fontFamily: F.semibold, fontSize: 15 },
   count:      { fontFamily: F.numMedium, marginLeft: 'auto', color: C.textSoft, fontSize: 15, fontVariant: ['tabular-nums'] },
   tip:        { flexDirection: 'row', gap: 10, paddingVertical: 5 },
 });

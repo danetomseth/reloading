@@ -2,7 +2,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // The tab that was open last, so the app reopens on the range screen if
-// that's where it was left (the old "Field mode" behaviour).
+// that's where it was left.
 export const LAST_TAB_KEY = 'lrs.lastTab';
 const LEGACY_MODE_KEY = 'lrs.mode';   // 'field' | 'full' from before the Range tab existed
 

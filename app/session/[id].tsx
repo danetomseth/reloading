@@ -414,7 +414,7 @@ export default function SessionScreen() {
           {both.length >= 2 && (
             <View style={{ marginBottom: 12 }}>
               <LineChart series={[
-                { points: both.map(p => ({ x: p.x, y: p.calc })), color: C.accent, dots: false },
+                { points: both.map(p => ({ x: p.x, y: p.calc })), color: C.teal, dots: false },
                 { points: both.map(p => ({ x: p.x, y: p.obs })), color: C.orange },
               ]} yFormat={v => (Math.abs(v) < 10 && v % 1 !== 0 ? v.toFixed(1) : v.toFixed(0))} />
               <Text style={st.legend}>Blue line is calculated, orange dots are observed. A gap that grows with distance means it's time to true.</Text>

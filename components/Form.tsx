@@ -137,6 +137,9 @@ export function NotesInput({ value, onChange, placeholder = 'Notes' }: { value: 
   );
 }
 
+// the browser preview colors the switch thumb itself unless told otherwise
+export const WEB_SWITCH = (Platform.OS === 'web' ? { activeThumbColor: '#FFFFFF' } : {}) as object;
+
 export function ToggleItem({ label, sub, value, onChange }: { label: string; sub?: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <View style={s.item}>
@@ -144,7 +147,7 @@ export function ToggleItem({ label, sub, value, onChange }: { label: string; sub
         <Text style={s.itemLabel}>{label}</Text>
         {sub ? <Text style={s.itemSub}>{sub}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={v => { tick(); onChange(v); }} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} />
+      <Switch value={value} onValueChange={v => { tick(); onChange(v); }} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} {...WEB_SWITCH} />
     </View>
   );
 }
@@ -214,7 +217,7 @@ export function StatStrip({ items }: { items: { label: string; value: string; su
         <View key={it.label} style={[s.stripCell, i > 0 && s.stripDivider]}>
           <Text style={[s.stripValue, it.color ? { color: it.color } : null]} numberOfLines={1} adjustsFontSizeToFit>{it.value}</Text>
           <Text style={s.stripLabel} numberOfLines={1}>{it.label}</Text>
-          {it.sub ? <Text style={s.stripSub} numberOfLines={1}>{it.sub}</Text> : null}
+          {it.sub ? <Text style={s.stripSub} numberOfLines={2}>{it.sub}</Text> : null}
         </View>
       ))}
     </View>
@@ -441,7 +444,7 @@ const s = StyleSheet.create({
   stripDivider:  { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.line },
   stripValue:    { fontFamily: F.numBold, fontSize: 26, color: C.text, fontVariant: ['tabular-nums'] },
   stripLabel:    { fontFamily: F.medium, fontSize: 13, color: C.textSoft, marginTop: 1 },
-  stripSub:      { fontFamily: F.regular, fontSize: 11, color: C.muted, marginTop: 1 },
+  stripSub:      { fontFamily: F.regular, fontSize: 11, color: C.muted, marginTop: 1, textAlign: 'center' },
   empty:         { alignItems: 'center', paddingVertical: 52, paddingHorizontal: 24 },
   emptyIcon:     { width: 64, height: 64, borderRadius: 32, backgroundColor: alpha(C.accent, 0.14), alignItems: 'center', justifyContent: 'center' },
   emptyTitle:    { fontSize: 19, fontFamily: F.bold, color: C.text, marginTop: 14, textAlign: 'center' },

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert, StyleProp, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { C, F } from '../lib/theme';
+import { C, F, R, alpha } from '../lib/theme';
 import { SyncStatus as Status, dismissFailed, getSyncStatus, subscribeSync, syncNow } from '../lib/cache';
 
 export function useSyncStatus(): Status {
@@ -27,8 +27,8 @@ export function SyncStatus({ style }: { style?: StyleProp<ViewStyle> }) {
       [{ text: 'Keep', style: 'cancel' }, { text: 'Dismiss', style: 'destructive', onPress: () => { dismissFailed(); } }],
     );
     return (
-      <TouchableOpacity style={[st.row, { backgroundColor: C.red + '18' }, style]} onPress={show} activeOpacity={0.7}>
-        <Ionicons name="alert-circle-outline" size={16} color={C.red} />
+      <TouchableOpacity style={[st.row, { backgroundColor: alpha(C.red, 0.12) }, style]} onPress={show} activeOpacity={0.7} accessibilityRole="button">
+        <Ionicons name="alert-circle" size={18} color={C.red} />
         <Text style={st.text}>{plural(nFailed, 'change')} couldn't sync. Tap for details.</Text>
       </TouchableOpacity>
     );
@@ -39,16 +39,16 @@ export function SyncStatus({ style }: { style?: StyleProp<ViewStyle> }) {
     : s.syncing ? `Syncing ${plural(s.pending, 'change')}…` : `${plural(s.pending, 'change')} waiting to sync. Tap to retry.`;
 
   return (
-    <TouchableOpacity style={[st.row, style]} onPress={() => { syncNow(); }} activeOpacity={0.7}>
-      <Ionicons name={s.offline ? 'cloud-offline-outline' : 'cloud-upload-outline'} size={16} color={C.textSoft} />
+    <TouchableOpacity style={[st.row, style]} onPress={() => { syncNow(); }} activeOpacity={0.7} accessibilityRole="button">
+      <Ionicons name={s.offline ? 'cloud-offline-outline' : 'cloud-upload-outline'} size={18} color={C.textSoft} />
       <Text style={st.text}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 const st = StyleSheet.create({
-  row:  { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  text: { flex: 1, color: C.textSoft, fontFamily: F.medium, fontSize: 13 },
+  row:  { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.surface, borderRadius: R.md, paddingHorizontal: 12, paddingVertical: 9, minHeight: 40 },
+  text: { flex: 1, color: C.textSoft, fontFamily: F.medium, fontSize: 14, lineHeight: 19 },
 });
 
 export default SyncStatus;

@@ -410,6 +410,7 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
         ))}
       </Section>
 
+      <View style={{ height: 12 }} />
       <Note tone={ts ? (Math.abs(ts.fpsPerF) > 3 ? 'warn' : 'good') : 'info'}>
         {tempStatus}
         {ts ? (Math.abs(ts.fpsPerF) > 3 ? ' That is unusually high; check the session temperatures.' : ' It saves with the velocity.') : ''}
@@ -738,10 +739,10 @@ const styles = StyleSheet.create({
   csSub:        { fontFamily: F.numMedium, fontSize: 14, color: C.textSoft, marginTop: 2 },
   csNew:        { padding: 14 },
   csNewHead:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  tempBox:      { flexDirection: 'row', alignItems: 'baseline', backgroundColor: C.surface, borderRadius: R.md, paddingHorizontal: 10, paddingVertical: 8, minWidth: 100, minHeight: 44 },
+  tempBox:      { flexDirection: 'row', alignItems: 'center', backgroundColor: C.surface, borderRadius: R.md, paddingHorizontal: 10, minHeight: 44 },
   tempBoxEmpty: { borderWidth: 1, borderColor: alpha(C.accent, 0.5) },
-  tempInput:    { fontFamily: F.numBold, fontSize: 20, color: C.text, minWidth: 40, textAlign: 'right', padding: 0, fontVariant: ['tabular-nums'] },
-  tempUnit:     { fontFamily: F.regular, fontSize: 13, color: C.muted, marginLeft: 4 },
+  tempInput:    { fontFamily: F.numBold, fontSize: 20, color: C.text, width: 54, textAlign: 'right', paddingVertical: 8, paddingHorizontal: 0, fontVariant: ['tabular-nums'] },
+  tempUnit:     { fontFamily: F.regular, fontSize: 13, color: C.muted, marginLeft: 4, minWidth: 18 },
   miniLabel:    { fontFamily: F.regular, fontSize: 12, color: C.textSoft, marginBottom: 4, marginTop: 6 },
   miniInput:    { fontFamily: F.numMedium, backgroundColor: C.surface, borderRadius: R.sm, color: C.text, fontSize: 17, paddingVertical: 9, paddingHorizontal: 10, minHeight: 42, fontVariant: ['tabular-nums'] },
 });

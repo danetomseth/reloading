@@ -44,9 +44,25 @@ If the dev build is already installed on your phone, `npx expo start`, then open
   older builds keep working and the photo and Bluetooth screens say an update is needed.
 - Data syncs via Supabase
 
+## How the app is laid out (January 2027 redesign)
+Five tabs: **Home** (what's next, recent sessions, shortcuts), **Rifles**, **Loads**, **Range** and **Field log**.
+
+- **Range** is the screen for the firing line: pick the rifle and load once, set the distance and wind, and read the
+  dial-up in large type. It keeps the screen awake, works with no signal and hands the shot straight to a new field log
+  session. The app reopens on Range if that's where you left it. It replaces the old Field mode.
+- **Solver** (Home → *Ballistic solver*, or from a load or the Range tab) has the full dope table, range card and hit odds.
+- **Settings** (the gear on Home) holds the Kestrel and other Bluetooth devices, appearance, data tools, sign out and an
+  **About** section showing the app version, build and which `eas update` is running.
+- Forms keep their main action pinned to the bottom, choices open in a sheet instead of long chip rows, and a new
+  session starts from the rifle and load you shot last. An unsaved new session is kept as a draft if you leave it.
+
+The shared building blocks are in `components/Form.tsx`, `components/Sheet.tsx`, `components/Screen.tsx` and
+`components/Toast.tsx`. Haptics (`expo-haptics`) need a build that includes the module; on an older build they are
+skipped and everything else works (`lib/feedback.ts`).
+
 ## Load IDs and ballistics (October 2026 update)
 1. In Supabase → SQL Editor, run `supabase-migration-ids-ballistics.sql` once (adds columns, backs up current IDs, links loads to rifles).
-2. Open **Reloads** → tap **Switch to per-rifle load IDs** → check the preview → **Apply**. Old IDs and lot numbers stay on each load.
+2. Open **Settings** (the gear on Home) → **Load IDs** → check the preview → **Apply**. Old IDs and lot numbers stay on each load.
 3. Name Garmin Xero sessions with the load ID (e.g. `25CM-007`) and imports land on that load.
 
 No new native modules: works with the existing dev build and Expo Go.
@@ -56,7 +72,7 @@ Ballistics engine: `lib/ballistics/` (point-mass RK4, G1/G7, truing). After chan
 
 ## Offline use
 All data (rifles, loads, sessions, groups) is kept on the phone and refreshed on every launch, foreground and pull-to-refresh, so everything is viewable with no signal.
-Edits made offline are saved on the phone straight away and synced in order when the connection returns; Home and Field mode show a banner while changes are waiting.
+Edits made offline are saved on the phone straight away and synced in order when the connection returns; Home and the Range tab show a banner while changes are waiting.
 The data layer is `lib/cache.ts` (reads: `cachedList` / `cachedGet`; writes go through `db.*` → `offlineWrite`). Signing out clears the offline copy.
 
 ## Manual load data
@@ -66,14 +82,14 @@ start-to-max charges for the chosen powder, can plan a ladder from start toward 
 Charges above the published max are flagged. To add more, send screenshots of the manual pages and copy a table block in that file.
 
 ## Kestrel weather (January 2027 update)
-Home → Devices → **Kestrel**. Turn the Kestrel's Bluetooth on (Menu → Connections → Bluetooth), tap Connect, then
+Settings (the gear on Home) → **Kestrel**. Turn the Kestrel's Bluetooth on (Menu → Connections → Bluetooth), tap Connect, then
 **Match to your Kestrel** once: type what its screen shows (temperature, humidity, station pressure, wind) and the app
 learns where each value sits in the LiNK data (`lib/kestrelDecode.ts`), remembered on the phone. Kestrel doesn't
 publish that format, so it's learned rather than hard-coded.
 
-After that, the Ballistics tab, Field mode and the session form show the live reading with a one-tap **Fill** for
+After that, the Range tab, the solver and the session form show the live reading with a one-tap **Fill** for
 temperature, station pressure, humidity and wind. Connection code: `lib/kestrel.ts` and `lib/ble.ts`.
-**Home → Devices → Bluetooth devices** logs everything a device sends, for debugging or adding other gear.
+**Settings → Bluetooth devices** logs everything a device sends, for debugging or adding other gear.
 
 ## Photos and group measuring
 1. In Supabase → SQL Editor, run `supabase-migration-photos.sql` once (adds `rifles.photo` and a private `rifle-photos` storage bucket with per-user access).
@@ -85,8 +101,8 @@ temperature, station pressure, humidity and wind. Connection code: `lib/kestrel.
 - **Rifle photos**: rifle page → *Add a photo*. Stored in Supabase Storage, cached on the phone for offline use.
 
 ## Your own published load data (Supabase)
-Run `supabase-migration-load-data.sql` once in the Supabase SQL editor. Then Home → *Published load data* (or the book
-icon on Reloads) lists your published data by cartridge and the bullet/powder combinations your loads use that have none.
+Run `supabase-migration-load-data.sql` once in the Supabase SQL editor. Then Home → *Published load data* (also at the
+bottom of the Loads tab) lists your published data by cartridge and the bullet/powder combinations your loads use that have none.
 
 - Rows are copied by hand from the maker's current data (Hodgdon, Alliant, Vihtavuori, Sierra, Hornady…, linked from the
   screen) with source, page and the date checked. Nothing is bundled: Hornady's data is paid and Sierra's sheets say

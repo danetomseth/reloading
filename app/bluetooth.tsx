@@ -2,12 +2,13 @@
 // record everything it sends. Used to capture gear whose data format isn't
 // published (a SIG Kilo rangefinder, for one) so a reader can be added.
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, Share, Alert, Switch } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, Share, Alert } from 'react-native';
 import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import type { Subscription } from 'react-native-ble-plx';
-import { C, F, Type, commonStyles } from '../lib/theme';
-import { Item, Note, Section } from '../components/Form';
+import { C, F, HIT, R, Type } from '../lib/theme';
+import { Item, Note, Section, ToggleItem } from '../components/Form';
+import { Page } from '../components/Screen';
 import { BLE_NEEDS_BUILD, Seen, ascii, bleAvailable, bleManager, bleReady, fromBase64, hex, scanDevices, shortUuid, uuidName } from '../lib/ble';
 
 type Char = { service: string; uuid: string; props: string; readable: boolean; notifiable: boolean; value?: Uint8Array; at?: number; count: number };
@@ -177,7 +178,7 @@ export default function BluetoothScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Bluetooth devices' }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+      <Page>
         {!available && <Note tone="warn">{BLE_NEEDS_BUILD}</Note>}
         <Note>
           Capturing a SIG Kilo: put it in Bluetooth pairing mode from its BDX menu, connect to it here (if it shows a PIN in the eyepiece, enter it when the phone asks), tap Watch all, then range a few targets. Share the log so a reader for it can be added.
@@ -191,7 +192,7 @@ export default function BluetoothScreen() {
                 <Text style={Type.headline}>{conn.name}</Text>
                 <Text style={Type.caption}>{`${chars.length} channels · ${lines} log lines`}</Text>
               </View>
-              <TouchableOpacity style={st.btnQuiet} onPress={disconnect}><Text style={st.btnQuietText}>Disconnect</Text></TouchableOpacity>
+              <TouchableOpacity style={st.btnQuiet} onPress={disconnect} hitSlop={HIT} accessibilityRole="button"><Text style={st.btnQuietText}>Disconnect</Text></TouchableOpacity>
             </View>
             <Section title="Channels" actions={[{ label: 'Watch all', onPress: watchAll }, { label: 'Share log', onPress: share }]}>
               {chars.map(c => {
@@ -222,10 +223,7 @@ export default function BluetoothScreen() {
         ) : (
           <Section title="Nearby" actions={[{ label: scanning ? 'Scanning…' : 'Scan', onPress: () => { if (!scanning) scan(); } }]}
             footer={lines ? `${lines} log lines.` : 'Scan, then tap a device to connect.'}>
-            <View style={st.toggleRow}>
-              <Text style={[Type.body, { flex: 1 }]}>Show unnamed devices</Text>
-              <Switch value={unnamed} onValueChange={setUnnamed} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} />
-            </View>
+            <ToggleItem label="Show unnamed devices" value={unnamed} onChange={setUnnamed} />
             {shown.length === 0
               ? <Item label={scanning ? 'Looking…' : 'No devices yet'} />
               : shown.map(d => (
@@ -236,29 +234,29 @@ export default function BluetoothScreen() {
           </Section>
         )}
         {!conn && lines > 0 && (
-          <TouchableOpacity style={st.shareRow} onPress={share}>
+          <TouchableOpacity style={st.shareRow} onPress={share} hitSlop={HIT} accessibilityRole="button">
             <Ionicons name="share-outline" size={18} color={C.accent} />
             <Text style={st.shareText}>Share log</Text>
           </TouchableOpacity>
         )}
         {connecting && <ActivityIndicator color={C.accent} style={{ marginTop: 16 }} />}
-      </ScrollView>
+      </Page>
     </>
   );
 }
 
 function Small({ label, onPress, on }: { label: string; onPress: () => void; on?: boolean }) {
   return (
-    <TouchableOpacity style={[st.small, on && st.smallOn]} onPress={onPress}>
+    <TouchableOpacity style={[st.small, on && st.smallOn]} onPress={onPress} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }} accessibilityRole="button">
       <Text style={[st.smallText, on && { color: C.onAccent }]}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 const st = StyleSheet.create({
-  card:         { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 14, padding: 16, marginTop: 6 },
+  card:         { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: R.lg, padding: 16, marginTop: 6 },
   dot:          { width: 10, height: 10, borderRadius: 5 },
-  btnQuiet:     { backgroundColor: C.surface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
+  btnQuiet:     { backgroundColor: C.surface, borderRadius: 20, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center' },
   btnQuietText: { fontFamily: F.semibold, fontSize: 15, color: C.accent },
   char:         { paddingHorizontal: 16, paddingVertical: 12 },
   charHead:     { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -268,10 +266,9 @@ const st = StyleSheet.create({
   hex:          { fontFamily: F.numMedium, fontSize: 14, color: C.text, marginTop: 6 },
   ascii:        { fontFamily: F.regular, fontSize: 12, color: C.textSoft, marginTop: 2 },
   charBtns:     { flexDirection: 'row', gap: 8, marginTop: 8 },
-  small:        { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: C.surface },
+  small:        { paddingHorizontal: 16, minHeight: 36, justifyContent: 'center', borderRadius: 18, backgroundColor: C.surface },
   smallOn:      { backgroundColor: C.accent },
   smallText:    { fontFamily: F.semibold, fontSize: 14, color: C.accent },
-  toggleRow:    { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10 },
   shareRow:     { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', marginTop: 16 },
   shareText:    { fontFamily: F.semibold, fontSize: 16, color: C.accent },
 });

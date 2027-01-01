@@ -61,7 +61,7 @@ const LIGHT: typeof DARK = {
   onAccent: '#FFFFFF',
   green:    '#248A3D',
   teal:     '#0071A4',
-  orange:   '#C93400',
+  orange:   '#B85C00',  // amber that still reads on white (the system orange leans red)
   red:      '#D70015',
   purple:   '#8944AB',
   blue:     '#0040DD',

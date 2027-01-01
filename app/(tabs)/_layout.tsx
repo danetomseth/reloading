@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, F, isDark } from '../../lib/theme';
 import { tick } from '../../lib/feedback';
@@ -24,7 +24,11 @@ export default function TabLayout() {
         tabPress: () => { tick(); },
       })}
       screenOptions={{
-        tabBarStyle: { backgroundColor: isDark ? '#000000' : C.card, borderTopColor: C.line, borderTopWidth: StyleSheet.hairlineWidth },
+        tabBarStyle: {
+          backgroundColor: isDark ? '#000000' : C.card, borderTopColor: C.line, borderTopWidth: StyleSheet.hairlineWidth,
+          // the browser preview has no home-indicator inset, which clips the labels
+          ...(Platform.OS === 'web' ? { height: 62, paddingTop: 4 } : null),
+        },
         tabBarActiveTintColor: C.accent,
         tabBarInactiveTintColor: C.muted,
         tabBarLabelStyle: { fontFamily: F.medium, fontSize: 11 },

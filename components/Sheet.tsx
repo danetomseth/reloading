@@ -28,7 +28,8 @@ export function Sheet({ visible, onClose, title, subtitle, children, action = 'D
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView style={st.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* the top padding keeps the panel below the status bar when the keyboard squeezes it */}
+      <KeyboardAvoidingView style={[st.root, { paddingTop: insets.top + 12 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={st.scrim} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
         <Animated.View style={[st.panel, { maxHeight: height * 0.88, paddingBottom: Math.max(insets.bottom, 14), transform: [{ translateY: y }] }]}>
           <View style={st.grabber} />
@@ -271,14 +272,14 @@ const st = StyleSheet.create({
   boxText:   { fontFamily: F.numMedium, fontSize: 16, color: C.text, flexShrink: 1 },
   root:      { flex: 1, justifyContent: 'flex-end' },
   scrim:     { ...StyleSheet.absoluteFillObject, backgroundColor: C.scrim },
-  panel:     { backgroundColor: C.sheet, borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: 'hidden' },
+  panel:     { backgroundColor: C.sheet, borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: 'hidden', flexShrink: 1 },
   grabber:   { alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: C.borderHi, marginTop: 8 },
   head:      { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, gap: 12 },
   title:     { fontFamily: F.bold, fontSize: 21, color: C.text },
   subtitle:  { fontFamily: F.regular, fontSize: 14, color: C.textSoft, marginTop: 2, lineHeight: 19 },
   done:      { fontFamily: F.semibold, fontSize: 17, color: C.accent },
   search:    { marginHorizontal: 16, marginBottom: 10 },
-  scroll:    { flexGrow: 0 },
+  scroll:    { flexGrow: 0, flexShrink: 1 },
   body:      { paddingHorizontal: 16, paddingBottom: 8 },
   group:     { backgroundColor: C.sheetCard, borderRadius: R.lg, overflow: 'hidden' },
   sep:       { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginLeft: 16 },

@@ -5,14 +5,18 @@
 // was opened from a field log session: the result goes back to that session,
 // and the load (id may be 'none') only keeps a copy if the user wants.
 import { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Alert, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { db, Load, Rifle, uid } from '../../lib/supabase';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { C, Type, commonStyles, F } from '../../lib/theme';
+import { C, Type, commonStyles, F, R } from '../../lib/theme';
 import { Button, Chips, EmptyState, HeaderButton, InputItem, Item, Note, Section, StatStrip, ToggleItem } from '../../components/Form';
 import { TargetPlot } from '../../components/Visuals';
+import { Page } from '../../components/Screen';
+import { toast } from '../../components/Toast';
+import { todayYmd } from '../../lib/dates';
+import { success, tick } from '../../lib/feedback';
 import { rifleOf } from '../../lib/loadIds';
 import { num, scopeUnit } from '../../lib/ballisticProfile';
 import { fromMil } from '../../lib/ballistics/truing';
@@ -74,20 +78,20 @@ export default function TargetScreen() {
   const moa = (inches: number) => inchesToMoa(inches, dist);
   const outCount = shots.filter(s => s.out).length;
   const note = sampleNote(stats?.n ?? 0);
-  const toggle = (i: number) => setShots(p => p.map((s, j) => (j === i ? { ...s, out: !s.out } : s)));
+  const toggle = (i: number) => { tick(); setShots(p => p.map((s, j) => (j === i ? { ...s, out: !s.out } : s))); };
   const corr = (inches: number) => fromMil(-inches / (dist * 0.036), unit); // inches at range → dial
 
   const save = async () => {
     if (!stats || stats.n < 2) return;
     if (forSession) sendGroupMeasured({ es: stats.es, mr: stats.mr, distanceYd: dist, n: stats.n });
-    if (!load || !saveToLoad) { router.back(); return; }
+    if (!load || !saveToLoad) { success(); toast('Group size added to your session'); router.back(); return; }
     setSaving(true);
     let raw: Record<string, unknown> = {};
     try { raw = load.ballistics ? JSON.parse(load.ballistics) : {}; } catch { raw = {}; }
     const groups = Array.isArray(raw.groups) ? (raw.groups as PlottedGroup[]) : [];
     const group: PlottedGroup = editing
       ? { ...editing, distanceYd: dist, shots }
-      : { id: uid(), date: new Date().toISOString().slice(0, 10), distanceYd: dist, shots };
+      : { id: uid(), date: todayYmd(), distanceYd: dist, shots };
     const next = editing && groups.some(g => g.id === editing.id)
       ? groups.map(g => (g.id === editing.id ? group : g))
       : [...groups, group];
@@ -99,6 +103,8 @@ export default function TargetScreen() {
       Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? '\n\nRun supabase-migration-ids-ballistics.sql first.' : ''));
       return;
     }
+    success();
+    toast(forSession ? 'Group size added to your session' : editing ? 'Group updated' : `Group saved to ${load.load_id || 'the load'}`);
     router.back();
   };
 
@@ -108,8 +114,8 @@ export default function TargetScreen() {
   return (
     <>
       <Stack.Screen options={{ title: editing ? 'Edit group' : 'Plot a group', headerRight: () => <HeaderButton label="Save" disabled={saving || !stats || stats.n < 2} onPress={save} /> }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
-        <TouchableOpacity style={st.photoRow} activeOpacity={0.7} onPress={() => router.replace(`/measure/${id}${forSession ? `?for=session&distance=${encodeURIComponent(distance)}${rifleId ? `&rifle=${encodeURIComponent(rifleId)}` : ''}` : ''}` as any)}>
+      <Page footer={<Button label={editing ? 'Save changes' : forSession ? 'Use for this session' : 'Save group'} onPress={save} loading={saving} disabled={!stats || stats.n < 2} style={{ marginTop: 0 }} />}>
+        <TouchableOpacity style={st.photoRow} accessibilityRole="button" activeOpacity={0.7} onPress={() => router.replace(`/measure/${id}${forSession ? `?for=session&distance=${encodeURIComponent(distance)}${rifleId ? `&rifle=${encodeURIComponent(rifleId)}` : ''}` : ''}` as any)}>
           <Ionicons name="scan-outline" size={20} color={C.accent} />
           <View style={{ flex: 1 }}>
             <Text style={st.photoTitle}>Measure from a photo instead</Text>
@@ -121,14 +127,17 @@ export default function TargetScreen() {
           {`${load?.load_id || (forSession ? 'Session' : 'Load')}: tap each bullet hole where it hit. The orange cross is your aim point. Tap a plotted shot to leave it out of the stats, and again to count it.`}
         </Text>
         <Chips items={SCALES} selected={half} onSelect={setHalf} />
-        <TargetPlot shots={shots} halfIn={Number(half)} onAdd={s => setShots(p => [...p, s])} onToggle={toggle} />
+        <TargetPlot shots={shots} halfIn={Number(half)} onAdd={s => { tick(); setShots(p => [...p, s]); }} onToggle={toggle} />
         <View style={st.actions}>
-          <TouchableOpacity style={st.action} disabled={!shots.length} onPress={() => setShots(p => p.slice(0, -1))}>
-            <Ionicons name="arrow-undo-outline" size={16} color={shots.length ? C.accent : C.muted} />
+          <TouchableOpacity style={st.action} disabled={!shots.length} onPress={() => { tick(); setShots(p => p.slice(0, -1)); }} accessibilityRole="button">
+            <Ionicons name="arrow-undo-outline" size={18} color={shots.length ? C.accent : C.muted} />
             <Text style={[st.actionText, !shots.length && { color: C.muted }]}>Undo</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={st.action} disabled={!shots.length} onPress={() => setShots([])}>
-            <Ionicons name="trash-outline" size={16} color={shots.length ? C.red : C.muted} />
+          <TouchableOpacity style={st.action} disabled={!shots.length} accessibilityRole="button"
+            onPress={() => (shots.length > 2
+              ? Alert.alert('Clear every shot?', undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear', style: 'destructive', onPress: () => setShots([]) }])
+              : setShots([]))}>
+            <Ionicons name="trash-outline" size={18} color={shots.length ? C.red : C.muted} />
             <Text style={[st.actionText, { color: shots.length ? C.red : C.muted }]}>Clear</Text>
           </TouchableOpacity>
           <Text style={st.count}>{`${shots.length} shot${shots.length === 1 ? '' : 's'}${outCount ? ` · ${outCount} left out` : ''}`}</Text>
@@ -151,7 +160,7 @@ export default function TargetScreen() {
           </>
         )}
 
-        <View style={{ marginTop: 14 }}><Note tone={note.tone}>{note.text}</Note></View>
+        {shots.length >= 2 && <View style={{ marginTop: 14 }}><Note tone={note.tone}>{note.text}</Note></View>}
 
         <Section title="Group">
           <InputItem label="Distance" value={distance} onChange={setDistance} unit="yd" keyboard="number-pad" />
@@ -159,17 +168,16 @@ export default function TargetScreen() {
           {saveToLoad ? <ToggleItem label="Use as this load's group result" value={setResult} onChange={setSetResult} /> : null}
         </Section>
 
-        <Button label={saving ? 'Saving…' : editing ? 'Save changes' : forSession ? 'Use for this session' : 'Save group'} onPress={save} disabled={saving || !stats || stats.n < 2} />
-      </ScrollView>
+      </Page>
     </>
   );
 }
 
 const st = StyleSheet.create({
-  actions:    { flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 12, marginBottom: 6 },
-  action:     { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  actions:    { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 6 },
+  action:     { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, minHeight: 40, borderRadius: 20, backgroundColor: C.surface },
   actionText: { color: C.accent, fontSize: 15, fontFamily: F.semibold },
   count:      { fontFamily: F.regular, marginLeft: 'auto', color: C.textSoft, fontSize: 14, fontVariant: ['tabular-nums'] },
-  photoRow:   { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14 },
+  photoRow:   { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: R.lg, paddingHorizontal: 16, paddingVertical: 12, marginTop: 4, marginBottom: 14, minHeight: 60 },
   photoTitle: { fontFamily: F.semibold, fontSize: 16, color: C.text },
 });
