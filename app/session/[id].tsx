@@ -9,10 +9,11 @@ import { atmoFromText, buildInput, num, readProfile, scopeUnit } from '../../lib
 import { densityAltitude } from '../../lib/ballistics/atmosphere';
 import { solve } from '../../lib/ballistics/solver';
 import { fromMil } from '../../lib/ballistics/truing';
-import { Button, Chips, HeaderButton, InputItem, NotesInput, Row, Section } from '../../components/Form';
+import { Button, Chips, HeaderButton, InputItem, Item, NotesInput, Row, Section } from '../../components/Form';
 import { LineChart } from '../../components/Chart';
 import { KestrelFill, kestrelText } from '../../components/Kestrel';
 import { shortDate } from '../../lib/metrics';
+import { onGroupMeasured } from '../../lib/groupHandoff';
 
 type RangeRow = { id: string; range: string; calc_drop: string; obs_drop: string; wind: string; windage_hold: string };
 
@@ -74,6 +75,13 @@ export default function SessionScreen() {
     return () => { alive = false; };
   }, [id, isNew, params.rifle, params.load]);
 
+  // a group measured from here fills Group size (and Distance, if empty)
+  useEffect(() => onGroupMeasured(g => setForm(p => ({
+    ...p,
+    group_size: g.es.toFixed(2),
+    distance: p.distance || String(g.distanceYd),
+  }))), []);
+
   const curRifle = rifles.find(r => r.id === form.rifle_id) ?? rifleOf(form, rifles);
   const rifleLoads = curRifle ? loads.filter(l => belongsTo(l, curRifle)) : [];
   const unit = scopeUnit(curRifle);
@@ -117,6 +125,15 @@ export default function SessionScreen() {
     setSaving(false);
     if (error) { Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? MIGRATION_HINT : '')); return; }
     router.back();
+  };
+
+  // measure screens work without a load; with one picked they also keep the
+  // group in that load's history
+  const measure = (screen: 'measure' | 'target') => {
+    const dist = num(form.distance ?? '');
+    const q = ['for=session', curRifle ? `rifle=${encodeURIComponent(curRifle.id)}` : '', dist != null ? `distance=${dist}` : '']
+      .filter(Boolean).join('&');
+    router.push(`/${screen}/${form.load_id || 'none'}?${q}` as any);
   };
 
   const del = () => Alert.alert('Delete session', 'This deletes the session and its dope.', [
@@ -230,8 +247,12 @@ export default function SessionScreen() {
             ))}
         </Section>
 
-        <Section title="Results">
+        <Section title="Results" footer={form.load_id
+          ? 'A measured group fills Group size (extreme spread) and is also saved to this load\'s groups.'
+          : 'A measured group fills Group size (extreme spread). Pick a load above to also keep it with that load.'}>
           <InputItem label="Group size" value={form.group_size || ''} onChange={f('group_size')} unit="in" />
+          <Item icon="scan-outline" label="Measure a target photo" onPress={() => measure('measure')} />
+          <Item icon="locate-outline" label="Plot a group by hand" onPress={() => measure('target')} />
         </Section>
 
         <Section title="Notes">

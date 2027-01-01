@@ -1,6 +1,8 @@
 // Measure a group from a photo of a 1" grid target. The grid gives the scale
 // (and corrects for a phone held at an angle); holes are found automatically
-// and can be corrected with a tap. Saved like a plotted group.
+// and can be corrected with a tap. Saved like a plotted group. With
+// ?for=session the result goes back to a field log session instead, and the
+// load (id may be 'none') only keeps a copy if the user wants.
 import { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, TouchableOpacity, Image, Pressable,
@@ -22,6 +24,7 @@ import { Measured, PhotoSession, measureGroup, startPhoto } from '../../lib/visi
 import { failed, holesToInches, resultWarnings } from '../../lib/vision/target';
 import { gridSegments, toInches, toPixels } from '../../lib/vision/grid';
 import { Pt, snapToHole } from '../../lib/vision/holes';
+import { sendGroupMeasured } from '../../lib/groupHandoff';
 
 type Phase = 'setup' | 'working' | 'result' | 'error';
 
@@ -37,7 +40,10 @@ const ERRORS: Record<string, { title: string; body: string }> = {
 };
 
 export default function MeasureScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, for: forWhat, rifle: rifleId, distance: distParam } =
+    useLocalSearchParams<{ id: string; for?: string; rifle?: string; distance?: string }>();
+  const noLoad = id === 'none';
+  const forSession = forWhat === 'session';
   const router = useRouter();
   const { width: winW } = useWindowDimensions();
   const [load,      setLoad]      = useState<Load | null>(null);
@@ -55,34 +61,38 @@ export default function MeasureScreen() {
   const [history,   setHistory]   = useState<Pt[][]>([]);
   const [aim,       setAim]       = useState<Pt | null>(null);
   const [aimMode,   setAimMode]   = useState(false);
-  const [setResult, setSetResult] = useState(true);
+  const [setResult, setSetResult] = useState(!forSession);
+  const [keep,      setKeep]      = useState(true);
   const [saving,    setSaving]    = useState(false);
 
   useEffect(() => {
     (async () => {
       const [l, rs] = await Promise.all([
-        cachedGet<Load>('loads', db.loads.get(id), id),
+        noLoad ? Promise.resolve(null) : cachedGet<Load>('loads', db.loads.get(id), id),
         cachedList<Rifle>('rifles', db.rifles.getAll()),
       ]);
       setLoad(l);
       setRifles(rs);
-      if (l?.distance) setDistance(l.distance);
-      const d = l ? bulletDiameter(l, rifleOf(l, rs)) : null;
+      if (distParam) setDistance(distParam);
+      else if (l?.distance) setDistance(l.distance);
+      const rifle = l ? rifleOf(l, rs) : rs.find(r => r.id === rifleId);
+      const d = bulletDiameter(l ?? {}, rifle);
       setDia(d ? String(d) : '0.264');
       setLoading(false);
     })();
-  }, [id]);
+  }, [id, noLoad, rifleId, distParam]);
 
   const grid = measured?.result.grid ?? null;
   const segments = useMemo(() => (measured ? gridSegments(measured.result.grid, measured.crop.width, measured.crop.height) : []), [measured]);
 
   if (loading) return <View style={commonStyles.center}><ActivityIndicator color={C.accent} size="large" /></View>;
-  if (!load) return <EmptyState icon="alert-circle-outline" title="Load not found" />;
+  if (!load && !noLoad) return <EmptyState icon="alert-circle-outline" title="Load not found" />;
 
   const nShots = Math.max(1, Math.min(30, Math.round(num(shots) ?? 5)));
   const holeDia = num(dia) ?? 0.264;
   const dist = num(distance) ?? 100;
-  const unit = scopeUnit(rifleOf(load, rifles));
+  const unit = scopeUnit(load ? rifleOf(load, rifles) : rifles.find(r => r.id === rifleId));
+  const saveToLoad = !!load && (!forSession || keep);
   const available = photosAvailable();
 
   const fail = (e: unknown) => {
@@ -187,6 +197,8 @@ export default function MeasureScreen() {
 
   const save = async () => {
     if (!stats || stats.n < 2) return;
+    if (forSession) sendGroupMeasured({ es: stats.es, mr: stats.mr, distanceYd: dist, n: stats.n });
+    if (!load || !saveToLoad) { router.back(); return; }
     setSaving(true);
     let raw: Record<string, unknown> = {};
     try { raw = load.ballistics ? JSON.parse(load.ballistics) : {}; } catch { raw = {}; }
@@ -342,10 +354,11 @@ export default function MeasureScreen() {
 
           <Section title="Group">
             <InputItem label="Distance" value={distance} onChange={setDistance} unit="yd" keyboard="number-pad" />
-            <ToggleItem label="Use as this load's group result" value={setResult} onChange={setSetResult} />
+            {load && forSession ? <ToggleItem label="Also save to this load's groups" value={keep} onChange={setKeep} /> : null}
+            {saveToLoad ? <ToggleItem label="Use as this load's group result" value={setResult} onChange={setSetResult} /> : null}
           </Section>
 
-          <Button label={saving ? 'Saving…' : 'Save group'} onPress={save} disabled={saving || !stats || stats.n < 2} />
+          <Button label={saving ? 'Saving…' : forSession ? 'Use for this session' : 'Save group'} onPress={save} disabled={saving || !stats || stats.n < 2} />
           <Button kind="secondary" label="Measure another photo" onPress={restart} />
         </ScrollView>
       </>
@@ -359,7 +372,7 @@ export default function MeasureScreen() {
       <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
         <View style={st.hero}>
           <View style={st.heroIcon}><Ionicons name="scan-outline" size={26} color={C.accent} /></View>
-          <Text style={[Type.headline, { marginTop: 12 }]}>{`${load.load_id || 'Load'}: measure a group`}</Text>
+          <Text style={[Type.headline, { marginTop: 12 }]}>{`${load?.load_id || (forSession ? 'Session' : 'Load')}: measure a group`}</Text>
           <Text style={[Type.sub, { marginTop: 6, textAlign: 'center' }]}>
             Photograph the target and every hole is found and measured against the 1" grid. Tilted photos are corrected.
           </Text>
