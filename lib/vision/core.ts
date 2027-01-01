@@ -8,18 +8,43 @@ export type Plane = { w: number; h: number; d: Uint8Array };
 // nv = neutral value: strongly coloured pixels count as bright (their top
 //      channel), everything else as its average brightness. Holes, black ink
 //      and cardboard stay dark; coloured lines and aiming squares don't.
+//
+// Each channel is first scaled so the paper comes out white. Phone photos are
+// often dim with a colour cast (bluish shade, a wide-gamut profile), and then
+// an orange aiming mark's top channel falls well below the paper's brightest
+// one, so it reads as dark as a hole and joins nearby holes into one blob.
 export function channels(img: RGBA): { lo: Plane; nv: Plane } {
   const { width: w, height: h, data } = img;
   const n = w * h, step = data.length >= n * 4 ? 4 : 3;
   const lo = new Uint8Array(n), nv = new Uint8Array(n);
+  const [gr, gg, gb] = paperGains(data, n, step);
   for (let i = 0, j = 0; i < n; i++, j += step) {
-    const r = data[j], g = data[j + 1], b = data[j + 2];
+    let r = data[j] * gr, g = data[j + 1] * gg, b = data[j + 2] * gb;
+    r = r > 255 ? 255 : r | 0; g = g > 255 ? 255 : g | 0; b = b > 255 ? 255 : b | 0;
     let mn = r < g ? r : g; if (b < mn) mn = b;
     let mx = r > g ? r : g; if (b > mx) mx = b;
     lo[i] = mn;
     nv[i] = mx > 0 && (mx - mn) * 20 >= mx * 9 ? mx : ((r + g + b) * 0.3333 + 0.5) | 0;
   }
   return { lo: { w, h, d: lo }, nv: { w, h, d: nv } };
+}
+
+// Per-channel gains that bring the paper to white: the 95th percentile of
+// each channel stands for the paper (the brightest large thing in a target
+// photo). Only brightens, and never by more than 2.5×.
+function paperGains(data: Uint8Array, n: number, step: number): [number, number, number] {
+  const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  const stride = Math.max(1, Math.floor(n / 60000));
+  let cnt = 0;
+  for (let i = 0; i < n; i += stride, cnt++) {
+    const j = i * step;
+    hist[0][data[j]]++; hist[1][data[j + 1]]++; hist[2][data[j + 2]]++;
+  }
+  return hist.map(hc => {
+    let acc = 0, v = 255;
+    for (; v > 0; v--) { acc += hc[v]; if (acc >= 0.05 * cnt) break; }
+    return Math.min(2.5, Math.max(1, 250 / Math.max(1, v)));
+  }) as [number, number, number];
 }
 
 // block maximum: a dilation and a downsample in one
