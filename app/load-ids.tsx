@@ -11,6 +11,7 @@ import { Button, Card, Chips, EmptyState, IconTile, InputItem, Note, Section } f
 import { Page } from '../components/Screen';
 import { toast } from '../components/Toast';
 import { allIds, assignCodes, cleanCode, planUpgrade } from '../lib/loadIds';
+import { migrationHint } from '../lib/migrationHint';
 
 export default function LoadIdUpgrade() {
   const [rifles,  setRifles]  = useState<Rifle[]>([]);
@@ -80,8 +81,7 @@ export default function LoadIdUpgrade() {
     }
     setBusy(false);
     if (failed) {
-      const hint = /column/i.test(firstError) ? '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor first.' : '';
-      Alert.alert(`${failed} update${failed > 1 ? 's' : ''} failed`, firstError + hint);
+      Alert.alert(`${failed} update${failed > 1 ? 's' : ''} failed`, firstError + migrationHint(firstError));
     }
     setDone(`${renumbered} load${renumbered === 1 ? '' : 's'} renumbered${linked ? `, ${linked} linked to their rifle` : ''}.`);
     if (!failed) toast('Load IDs updated');

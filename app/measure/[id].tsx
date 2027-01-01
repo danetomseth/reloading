@@ -29,6 +29,7 @@ import { failed, holesToInches, resultWarnings } from '../../lib/vision/target';
 import { gridSegments, toInches, toPixels } from '../../lib/vision/grid';
 import { Pt, snapToHole } from '../../lib/vision/holes';
 import { sendGroupMeasured } from '../../lib/groupHandoff';
+import { migrationHint } from '../../lib/migrationHint';
 
 type Phase = 'setup' | 'working' | 'result' | 'error';
 
@@ -216,7 +217,7 @@ export default function MeasureScreen() {
     const { error: err } = await db.loads.update(load.id, patch);
     setSaving(false);
     if (err) {
-      Alert.alert('Save failed', err.message + (/column/i.test(err.message) ? '\n\nRun supabase-migration-ids-ballistics.sql first.' : ''));
+      Alert.alert('Save failed', err.message + migrationHint(err.message));
       return;
     }
     success();

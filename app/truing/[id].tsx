@@ -29,6 +29,7 @@ import { parseShotView, ParsedXero, XeroShot, toChronoSession } from '../../lib/
 import { shortDate } from '../../lib/metrics';
 import { LineChart } from '../../components/Chart';
 import { DragModelName } from '../../lib/ballistics/drag';
+import { migrationHint } from '../../lib/migrationHint';
 
 type StepKey = 'mv' | 'bc' | 'drop';
 type EnvText = AtmoText & { wind: string; clock: string };
@@ -122,7 +123,7 @@ export default function Truing() {
     const { error } = await db.loads.update(load.id, patch);
     setSaving(false);
     if (error) {
-      Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? '\n\nRun supabase-migration-ids-ballistics.sql first.' : ''));
+      Alert.alert('Save failed', error.message + migrationHint(error.message));
       return;
     }
     setProfile(logged);

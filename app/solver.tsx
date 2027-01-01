@@ -27,6 +27,7 @@ import { AngleUnit, fromMil } from '../lib/ballistics/truing';
 import { WezTarget, moverLeadMil, wezTable } from '../lib/ballistics/wez';
 import { pooledPrecision, sigmaFromEs } from '../lib/groups';
 import { loadMoa } from '../lib/metrics';
+import { migrationHint } from '../lib/migrationHint';
 
 type BulletText = { mv: string; bc: string; model: DragModelName; weight: string; diameter: string; length: string };
 type GunText = { sight: string; zero: string; twist: string };
@@ -209,7 +210,7 @@ export default function Solver() {
     const { error } = await db.loads.update(loadId, { ballistics: writeProfile(calc.profile) });
     setSaving(false);
     if (error) {
-      Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? '\n\nRun supabase-migration-ids-ballistics.sql first.' : ''));
+      Alert.alert('Save failed', error.message + migrationHint(error.message));
       return;
     }
     setBase(calc.profile);
