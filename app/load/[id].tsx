@@ -20,7 +20,7 @@ import { ChronoRow, chronoRows, num, readProfile, tempPoints } from '../../lib/b
 import { PlottedGroup, groupStats, inchesToMoa, pooledPrecision } from '../../lib/groups';
 import { tempSensitivity } from '../../lib/ballistics/truing';
 import {
-  Badge, Button, Disclosure, EmptyState, Fact, HeaderButton, InputItem, Item, Note, NotesInput, QuickActions, Row, Section,
+  Badge, Button, Disclosure, EmptyState, Fact, HeaderButton, headerBack, InputItem, Item, Note, NotesInput, QuickActions, Row, Section,
   Segment, StatStrip, Table, ToggleItem, WEB_SWITCH,
 } from '../../components/Form';
 import { DateBox, OptionSheet, PickerItem } from '../../components/Sheet';
@@ -288,7 +288,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
 
   return (
     <>
-      <Stack.Screen options={{ title: load.load_id || 'Load', headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
+      <Stack.Screen options={{ title: load.load_id || 'Load', headerLeft: headerBack, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
       <Page>
         <View style={st.hero}>
           <View style={st.heroRow}>
@@ -641,7 +641,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
     <>
       <Stack.Screen options={{
         title: factory ? (isNew ? 'New factory ammo' : 'Edit factory ammo') : isNew ? 'New load' : 'Edit load',
-        headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={onCancel} />,
+        headerLeft: isNew ? headerBack : () => <HeaderButton label="Cancel" onPress={onCancel} />,
         headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
       }} />
       <Page ref={page} footer={

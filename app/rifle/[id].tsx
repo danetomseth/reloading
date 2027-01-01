@@ -6,7 +6,7 @@ import { db, Rifle, Load, Session, uid } from '../../lib/supabase';
 import { cachedGet, cachedList } from '../../lib/cache';
 import { C, F, R, Type, commonStyles, statusColor } from '../../lib/theme';
 import {
-  Button, EmptyState, Fact, HeaderButton, InputItem, Item, NotesInput, QuickActions, Section, Segment, StatStrip, Table,
+  Button, EmptyState, Fact, HeaderButton, headerBack, InputItem, Item, NotesInput, QuickActions, Section, Segment, StatStrip, Table,
 } from '../../components/Form';
 import { Page } from '../../components/Screen';
 import { LoadRow } from '../../components/LoadRow';
@@ -152,7 +152,7 @@ function RifleView({ rifle, rifles, loads, sessions, onEdit, onChanged }: {
 
   return (
     <>
-      <Stack.Screen options={{ title: rifle.name, headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
+      <Stack.Screen options={{ title: rifle.name, headerLeft: headerBack, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
       <Page>
         <RiflePhoto rifle={rifle} onChanged={onChanged} />
         <StatStrip items={[
@@ -292,7 +292,7 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
     <>
       <Stack.Screen options={{
         title: isNew ? 'New rifle' : 'Edit rifle',
-        headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={onCancel} />,
+        headerLeft: isNew ? headerBack : () => <HeaderButton label="Cancel" onPress={onCancel} />,
         headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
       }} />
       <Page ref={page} footer={

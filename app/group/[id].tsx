@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { db, Group, Load, Rifle, uid, parseLoadIds } from '../../lib/supabase';
 import { cachedList, cachedGet } from '../../lib/cache';
 import { C, F, Type, commonStyles, statusColor } from '../../lib/theme';
-import { Button, EmptyState, HeaderButton, InputItem, NotesInput, SearchBox, Section } from '../../components/Form';
+import { Button, EmptyState, HeaderButton, headerBack, InputItem, NotesInput, SearchBox, Section } from '../../components/Form';
 import { Page } from '../../components/Screen';
 import { LoadRow } from '../../components/LoadRow';
 import { toast } from '../../components/Toast';
@@ -100,7 +100,7 @@ export default function GroupDetail() {
       <>
         <Stack.Screen options={{
           title: isNew ? 'New group' : 'Edit group',
-          headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={() => setEditing(false)} />,
+          headerLeft: isNew ? headerBack : () => <HeaderButton label="Cancel" onPress={() => setEditing(false)} />,
           headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
         }} />
         <Page ref={page} footer={
@@ -153,7 +153,7 @@ export default function GroupDetail() {
 
   return (
     <>
-      <Stack.Screen options={{ title: group.name || 'Group', headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={startEdit} /> }} />
+      <Stack.Screen options={{ title: group.name || 'Group', headerLeft: headerBack, headerRight: () => <HeaderButton label="Edit" onPress={startEdit} /> }} />
       <Page>
         {group.notes ? <Text style={[Type.body, st.notes]}>{group.notes}</Text> : null}
 

@@ -11,6 +11,7 @@ import { startSync } from '../lib/cache';
 import { C, FONTS, isDark, F } from '../lib/theme';
 import { shouldOpenOnRange } from '../lib/prefs';
 import { ToastHost } from '../components/Toast';
+import { headerBack } from '../components/Form';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -116,6 +117,7 @@ export default function RootLayout() {
           headerTintColor: C.accent,
           headerTitleStyle: { fontFamily: F.semibold, fontSize: 18, color: C.text },
           headerBackButtonDisplayMode: 'minimal',
+          headerLeft: headerBack,
           contentStyle: { backgroundColor: C.bg },
         }}
       >
