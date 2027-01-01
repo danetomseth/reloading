@@ -1,7 +1,9 @@
 // Group analyzer: tap where each shot hit. Mean radius uses every shot, so it
 // compares loads with fewer shots than extreme spread; both are shown. Tap a
 // hole to leave it out of the stats (a called flier); it stays on the target.
-// With ?group=<id> it reopens a saved group for editing.
+// With ?group=<id> it reopens a saved group for editing. With ?for=session it
+// was opened from a field log session: the result goes back to that session,
+// and the load (id may be 'none') only keeps a copy if the user wants.
 import { useEffect, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -15,11 +17,15 @@ import { rifleOf } from '../../lib/loadIds';
 import { num, scopeUnit } from '../../lib/ballisticProfile';
 import { fromMil } from '../../lib/ballistics/truing';
 import { PlottedGroup, Shot, groupStats, inchesToMoa, sampleNote } from '../../lib/groups';
+import { sendGroupMeasured } from '../../lib/groupHandoff';
 
 const SCALES = [{ key: '1', label: '2" view' }, { key: '2', label: '4" view' }, { key: '4', label: '8" view' }, { key: '8', label: '16" view' }];
 
 export default function TargetScreen() {
-  const { id, group: groupId } = useLocalSearchParams<{ id: string; group?: string }>();
+  const { id, group: groupId, for: forWhat, rifle: rifleId, distance: distParam } =
+    useLocalSearchParams<{ id: string; group?: string; for?: string; rifle?: string; distance?: string }>();
+  const noLoad = id === 'none';
+  const forSession = forWhat === 'session';
   const router = useRouter();
   const [load,      setLoad]      = useState<Load | null>(null);
   const [rifles,    setRifles]    = useState<Rifle[]>([]);
@@ -27,19 +33,21 @@ export default function TargetScreen() {
   const [shots,     setShots]     = useState<Shot[]>([]);
   const [half,      setHalf]      = useState('2');
   const [distance,  setDistance]  = useState('100');
-  const [setResult, setSetResult] = useState(!groupId);
+  const [setResult, setSetResult] = useState(!groupId && !forSession);
+  const [keep,      setKeep]      = useState(true);
   const [editing,   setEditing]   = useState<PlottedGroup | null>(null);
   const [saving,    setSaving]    = useState(false);
 
   useEffect(() => {
     (async () => {
       const [l, rs] = await Promise.all([
-        cachedGet<Load>('loads', db.loads.get(id), id),
+        noLoad ? Promise.resolve(null) : cachedGet<Load>('loads', db.loads.get(id), id),
         cachedList<Rifle>('rifles', db.rifles.getAll()),
       ]);
       setLoad(l);
       setRifles(rs);
-      if (l?.distance) setDistance(l.distance);
+      if (distParam) setDistance(distParam);
+      else if (l?.distance) setDistance(l.distance);
       if (l && groupId) {
         let raw: Record<string, unknown> = {};
         try { raw = l.ballistics ? JSON.parse(l.ballistics) : {}; } catch { raw = {}; }
@@ -54,12 +62,13 @@ export default function TargetScreen() {
       }
       setLoading(false);
     })();
-  }, [id, groupId]);
+  }, [id, groupId, noLoad, distParam]);
 
   if (loading) return <View style={commonStyles.center}><ActivityIndicator color={C.accent} size="large" /></View>;
-  if (!load) return <EmptyState icon="alert-circle-outline" title="Load not found" />;
+  if (!load && !noLoad) return <EmptyState icon="alert-circle-outline" title="Load not found" />;
 
-  const unit = scopeUnit(rifleOf(load, rifles));
+  const unit = scopeUnit(load ? rifleOf(load, rifles) : rifles.find(r => r.id === rifleId));
+  const saveToLoad = !!load && (!forSession || keep);
   const stats = groupStats(shots);
   const dist = num(distance) ?? 100;
   const moa = (inches: number) => inchesToMoa(inches, dist);
@@ -70,6 +79,8 @@ export default function TargetScreen() {
 
   const save = async () => {
     if (!stats || stats.n < 2) return;
+    if (forSession) sendGroupMeasured({ es: stats.es, mr: stats.mr, distanceYd: dist, n: stats.n });
+    if (!load || !saveToLoad) { router.back(); return; }
     setSaving(true);
     let raw: Record<string, unknown> = {};
     try { raw = load.ballistics ? JSON.parse(load.ballistics) : {}; } catch { raw = {}; }
@@ -98,7 +109,7 @@ export default function TargetScreen() {
     <>
       <Stack.Screen options={{ title: editing ? 'Edit group' : 'Plot a group', headerRight: () => <HeaderButton label="Save" disabled={saving || !stats || stats.n < 2} onPress={save} /> }} />
       <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
-        <TouchableOpacity style={st.photoRow} activeOpacity={0.7} onPress={() => router.replace(`/measure/${load.id}` as any)}>
+        <TouchableOpacity style={st.photoRow} activeOpacity={0.7} onPress={() => router.replace(`/measure/${id}${forSession ? `?for=session&distance=${encodeURIComponent(distance)}${rifleId ? `&rifle=${encodeURIComponent(rifleId)}` : ''}` : ''}` as any)}>
           <Ionicons name="scan-outline" size={20} color={C.accent} />
           <View style={{ flex: 1 }}>
             <Text style={st.photoTitle}>Measure from a photo instead</Text>
@@ -107,7 +118,7 @@ export default function TargetScreen() {
           <Ionicons name="chevron-forward" size={16} color={C.muted} />
         </TouchableOpacity>
         <Text style={[Type.sub, { marginBottom: 12 }]}>
-          {`${load.load_id || 'Load'}: tap each bullet hole where it hit. The orange cross is your aim point. Tap a plotted shot to leave it out of the stats, and again to count it.`}
+          {`${load?.load_id || (forSession ? 'Session' : 'Load')}: tap each bullet hole where it hit. The orange cross is your aim point. Tap a plotted shot to leave it out of the stats, and again to count it.`}
         </Text>
         <Chips items={SCALES} selected={half} onSelect={setHalf} />
         <TargetPlot shots={shots} halfIn={Number(half)} onAdd={s => setShots(p => [...p, s])} onToggle={toggle} />
@@ -144,10 +155,11 @@ export default function TargetScreen() {
 
         <Section title="Group">
           <InputItem label="Distance" value={distance} onChange={setDistance} unit="yd" keyboard="number-pad" />
-          <ToggleItem label="Use as this load's group result" value={setResult} onChange={setSetResult} />
+          {load && forSession ? <ToggleItem label="Also save to this load's groups" value={keep} onChange={setKeep} /> : null}
+          {saveToLoad ? <ToggleItem label="Use as this load's group result" value={setResult} onChange={setSetResult} /> : null}
         </Section>
 
-        <Button label={saving ? 'Saving…' : editing ? 'Save changes' : 'Save group'} onPress={save} disabled={saving || !stats || stats.n < 2} />
+        <Button label={saving ? 'Saving…' : editing ? 'Save changes' : forSession ? 'Use for this session' : 'Save group'} onPress={save} disabled={saving || !stats || stats.n < 2} />
       </ScrollView>
     </>
   );
