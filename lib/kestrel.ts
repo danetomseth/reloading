@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Characteristic, Device, Subscription } from 'react-native-ble-plx';
-import { bleManager, bleReady, fromBase64, hex, isHousekeeping } from './ble';
+import { bleManager, bleReady, fromBase64, hex, isHousekeeping, systemConnected } from './ble';
 import { FieldMap, History, QUANTITIES, Quantity, decode, learn } from './kestrelDecode';
 
 export const KESTREL_SERVICE = '03290000-eab4-dea1-b24e-44ec023874db';
@@ -88,6 +88,9 @@ function cleanup() {
 
 async function findKestrel(ms: number): Promise<string | null> {
   const m = bleManager()!;
+  // already connected to the phone (iOS Settings or the Kestrel LiNK app): it won't advertise
+  const linked = (await systemConnected([KESTREL_SERVICE])).filter(d => looksLikeKestrel(d.name, d.services));
+  if (linked.length) return linked[0].id;
   return new Promise(resolve => {
     let done = false;
     const finish = (id: string | null) => { if (done) return; done = true; clearTimeout(t); m.stopDeviceScan().catch(() => undefined); resolve(id); };
