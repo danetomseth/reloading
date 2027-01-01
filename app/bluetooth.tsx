@@ -34,10 +34,10 @@ export default function BluetoothScreen() {
   const disc = useRef<Subscription | null>(null);
   const available = bleAvailable();
 
-  const write = (s: string) => {
+  const write = (s: string, render = true) => {
     log.current.push(`${stamp()} ${s}`);
     if (log.current.length > MAX_LOG) log.current.splice(0, log.current.length - MAX_LOG);
-    setLines(log.current.length);
+    if (render) setLines(log.current.length);
   };
 
   const cleanup = () => {
@@ -60,17 +60,24 @@ export default function BluetoothScreen() {
   const scan = async () => {
     const err = await bleReady();
     if (err) { Alert.alert('Bluetooth', err); return; }
+    stop.current?.();
     setDevices([]);
     setScanning(true);
-    stop.current?.();
-    stop.current = scanDevices(
-      d => setDevices(p => {
-        if (p.some(x => x.id === d.id)) return p;
-        write(`seen ${d.name ?? '(unnamed)'} ${d.id} rssi ${d.rssi ?? '?'}${d.services.length ? ` services ${d.services.map(shortUuid).join(',')}` : ''}${d.mfg ? ` mfg ${d.mfg}` : ''}`);
-        return [...p, d].sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999));
-      }),
+    // collect what the scan sees and show it twice a second: a busy place
+    // has hundreds of devices, and a render for each one locks up the app
+    const seen = new Map<string, Seen>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const show = () => { timer = null; setDevices([...seen.values()].sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999)).slice(0, 100)); };
+    const stopScan = scanDevices(
+      d => {
+        if (seen.has(d.id)) return;
+        seen.set(d.id, d);
+        write(`seen ${d.name ?? '(unnamed)'} ${d.id} rssi ${d.rssi ?? '?'}${d.services.length ? ` services ${d.services.map(shortUuid).join(',')}` : ''}${d.mfg ? ` mfg ${d.mfg}` : ''}`, false);
+        if (!timer) timer = setTimeout(show, 500);
+      },
       msg => { write(`scan error: ${msg}`); Alert.alert('Bluetooth', msg); },
     );
+    stop.current = () => { stopScan(); if (timer) clearTimeout(timer); show(); setLines(log.current.length); };
     setTimeout(() => { stop.current?.(); stop.current = null; setScanning(false); }, 20000);
   };
 

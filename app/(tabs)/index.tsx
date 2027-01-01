@@ -13,7 +13,7 @@ import { headline, monthlyTotals, pickBest, recipe, shortDate } from '../../lib/
 import { setMode } from '../../lib/mode';
 import { num } from '../../lib/ballisticProfile';
 import { ColumnChart } from '../../components/Chart';
-import { useKestrel } from '../../lib/kestrel';
+import { useKestrelStatus } from '../../lib/kestrel';
 
 const signOut = () => {
   const { pending } = getSyncStatus();
@@ -46,7 +46,7 @@ export default function Home() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [refresh,  setRefresh]  = useState(false);
-  const kestrel = useKestrel();
+  const kestrel = useKestrelStatus();
 
   const fetchAll = useCallback(async () => {
     const [r, l, s] = await Promise.all([
@@ -148,7 +148,7 @@ export default function Home() {
       )}
 
       <Section title="Devices">
-        <Item icon="cloudy-outline" label="Kestrel" sub={kestrel.status === 'connected' ? `Connected · ${kestrel.device?.name ?? ''}` : 'Live weather for the solver'} onPress={() => go('/kestrel')} />
+        <Item icon="cloudy-outline" label="Kestrel" sub={kestrel.status === 'connected' ? `Connected · ${kestrel.name}` : 'Live weather for the solver'} onPress={() => go('/kestrel')} />
         <Item icon="bluetooth-outline" label="Bluetooth devices" sub="Rangefinders and other gear" onPress={() => go('/bluetooth')} />
       </Section>
 
