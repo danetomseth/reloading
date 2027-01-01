@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { db, Load, Rifle, Group, uid, parseLoadIds } from '../../lib/supabase';
+import { db, Load, Rifle, Group, PublishedLoad, uid, parseLoadIds } from '../../lib/supabase';
 import { cachedList, cachedGet } from '../../lib/cache';
 import { C, Type, commonStyles, statusColor, F } from '../../lib/theme';
 import { PowderInput, BulletLibrary, ManualDataCard } from '../../components/ReloadPickers';
@@ -22,6 +22,8 @@ import {
   StatStrip, Table, ToggleItem,
 } from '../../components/Form';
 import { LineChart } from '../../components/Chart';
+import { PublishedCard } from '../../components/LoadDataCard';
+import { findPublished, ladderPlan as publishedLadderPlan, loadCartridge } from '../../lib/loadData';
 import { CASE_PREP, LadderStep, ladderSteps, loadMoa, longDate, shortDate } from '../../lib/metrics';
 
 const MIGRATION_HINT = '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor, then try again.';
@@ -99,20 +101,23 @@ export default function LoadScreen() {
   const [rifles,  setRifles]  = useState<Rifle[]>([]);
   const [loads,   setLoads]   = useState<Load[]>([]);
   const [groups,  setGroups]  = useState<Group[]>([]);
+  const [published, setPublished] = useState<PublishedLoad[]>([]);
   const [draft,   setDraft]   = useState<{ load: Partial<Load>; groups: Set<string> } | null>(null);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const drafted = useRef(false);
 
   const refresh = useCallback(async () => {
-    const [rs, ls, gs] = await Promise.all([
+    const [rs, ls, gs, pd] = await Promise.all([
       cachedList<Rifle>('rifles', db.rifles.getAll()),
       cachedList<Load>('loads', db.loads.getAll()),
       cachedList<Group>('groups', db.groups.getAll()),
+      cachedList<PublishedLoad>('load_data', db.loadData.getAll()),
     ]);
     setRifles(rs);
     setLoads(ls);
     setGroups(gs);
+    setPublished(pd);
     if (isNew) {
       if (!drafted.current) {
         drafted.current = true;
@@ -145,7 +150,7 @@ export default function LoadScreen() {
     return (
       <LoadEditor
         isNew initial={draft.load} initialGroups={draft.groups} groupInit={new Set<string>()}
-        rifles={rifles} loads={loads} groups={groups}
+        rifles={rifles} loads={loads} groups={groups} published={published}
         onSaved={newId => router.replace(`/load/${newId}` as any)}
         onCancel={() => router.back()} onDeleted={() => router.back()}
       />
@@ -157,24 +162,25 @@ export default function LoadScreen() {
     return (
       <LoadEditor
         isNew={false} initial={load} initialGroups={inGroups} groupInit={inGroups}
-        rifles={rifles} loads={loads} groups={groups}
+        rifles={rifles} loads={loads} groups={groups} published={published}
         onSaved={() => { setEditing(false); refresh(); }}
         onCancel={() => setEditing(false)} onDeleted={() => router.back()}
       />
     );
   }
-  return <LoadView load={load} rifles={rifles} groups={groups} onEdit={() => setEditing(true)} onChanged={refresh} />;
+  return <LoadView load={load} rifles={rifles} groups={groups} published={published} onEdit={() => setEditing(true)} onChanged={refresh} />;
 }
 
 // ── summary ─────────────────────────────────────────────────────────────────
-function LoadView({ load, rifles, groups, onEdit, onChanged }: {
-  load: Load; rifles: Rifle[]; groups: Group[]; onEdit: () => void; onChanged: () => void;
+function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
+  load: Load; rifles: Rifle[]; groups: Group[]; published: PublishedLoad[]; onEdit: () => void; onChanged: () => void;
 }) {
   const router = useRouter();
   const go = (p: string) => router.push(p as any);
   const [importing, setImporting] = useState(false);
 
   const rifle = rifleOf(load, rifles);
+  const pubMatch = findPublished(load, rifle, published)[0];
   const cs = chronoRows(load);
   const ladder = ladderSteps(load);
   const prev = previousIds(load);
@@ -276,6 +282,15 @@ function LoadView({ load, rifles, groups, onEdit, onChanged }: {
           </Section>
         )}
 
+        {pubMatch ? (
+          <PublishedCard match={pubMatch} load={load} rifle={rifle} onEdit={() => go(`/load-data/${pubMatch.entry.id}`)} />
+        ) : load.powder && load.bullet && load.bullet_wt ? (
+          <Section>
+            <Item icon="book-outline" label="Add published data" sub={`Start and max for ${load.bullet_wt} gr ${load.bullet} with ${load.powder}`}
+              onPress={() => router.push({ pathname: '/load-data/[id]', params: { id: 'new', cartridge: loadCartridge(load, rifle), bullet: load.bullet, bullet_wt: load.bullet_wt, powder: load.powder } } as any)} />
+          </Section>
+        ) : null}
+
         {velPts.length >= 2 && (
           <Section title="Velocity by chrono session" plain footer="Dots are session averages; bars show ±1 SD.">
             <LineChart
@@ -314,7 +329,7 @@ function LoadView({ load, rifles, groups, onEdit, onChanged }: {
               return (
                 <Item key={g.id} chevron={false} onPress={() => groupMenu(g)}
                   label={`${shortDate(g.date)} · ${g.distanceYd} yd`}
-                  sub={`${s.n} shots${s.n < g.shots.length ? ` (${g.shots.length - s.n} left out)` : ''} · ES ${inchesToMoa(s.es, g.distanceYd).toFixed(2)} MOA`}
+                  sub={`${s.n} shots${s.n < g.shots.length ? ` (${g.shots.length - s.n} left out)` : ''} · ES ${inchesToMoa(s.es, g.distanceYd).toFixed(2)} MOA${g.note?.startsWith('Measured from photo') ? ' · from photo' : ''}`}
                   value={`MR ${inchesToMoa(s.mr, g.distanceYd).toFixed(2)}`} />
               );
             })}
@@ -341,7 +356,8 @@ function LoadView({ load, rifles, groups, onEdit, onChanged }: {
 
         <Section>
           <Item icon="clipboard-outline" label="Log a range session" onPress={() => go(`/session/new?load=${load.id}${rifle ? `&rifle=${rifle.id}` : ''}`)} />
-          <Item icon="locate-outline" label="Plot a group" onPress={() => go(`/target/${load.id}`)} />
+          <Item icon="scan-outline" label="Measure a target photo" onPress={() => go(`/measure/${load.id}`)} />
+          <Item icon="locate-outline" label="Plot a group by hand" onPress={() => go(`/target/${load.id}`)} />
           <Item icon="analytics-outline" label="True ballistics" onPress={() => go(`/truing/${load.id}`)} />
           <Item icon="copy-outline" label="Duplicate as a new load" onPress={() => go(`/load/new?from=${load.id}`)} />
         </Section>
@@ -351,11 +367,12 @@ function LoadView({ load, rifles, groups, onEdit, onChanged }: {
 }
 
 // ── editor ──────────────────────────────────────────────────────────────────
-function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, groups, onSaved, onCancel, onDeleted }: {
+function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, groups, published, onSaved, onCancel, onDeleted }: {
   isNew: boolean; initial: Partial<Load>; initialGroups: Set<string>; groupInit: Set<string>;
-  rifles: Rifle[]; loads: Load[]; groups: Group[];
+  rifles: Rifle[]; loads: Load[]; groups: Group[]; published: PublishedLoad[];
   onSaved: (id: string) => void; onCancel: () => void; onDeleted: () => void;
 }) {
+  const router = useRouter();
   const [form,     setForm]     = useState<Partial<Load>>(initial);
   const [cs,       setCs]       = useState<ChronoRow[]>(() => chronoRows(initial));
   const [ladder,   setLadder]   = useState<LadderStep[]>(() => ladderSteps(initial));
@@ -379,6 +396,26 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
   const rifle = rifles.find(r => r.id === form.rifle_id) ?? rifleOf(form, rifles);
   const prevIds = previousIds(form);
   const rec = useMemo(() => recommend(form, rifle, loads), [form, rifle, loads]);
+  const pub = useMemo(() => findPublished({ ...form, ladder: ladderOn ? JSON.stringify(ladder) : '' }, rifle, published)[0], [form, rifle, published, ladder, ladderOn]);
+
+  // ladder from published start to max
+  const planFromPublished = () => {
+    if (!pub) return;
+    const lp = publishedLadderPlan(pub.entry);
+    if (!lp) { Alert.alert('Ladder plan', 'This data needs both a start and a max charge.'); return; }
+    setLadderOn(true);
+    setPlan({ start: String(lp.start), step: String(lp.step), count: String(lp.charges.length) });
+    setLadder(lp.charges.map(c => ({ id: uid(), charge: c.toFixed(1), velocity: '', group_size: '' })));
+  };
+  const pubActions = (() => {
+    if (!pub) return [];
+    const e = pub.entry, out: { label: string; onPress: () => void }[] = [];
+    if (e.start_gr && form.charge !== e.start_gr) out.push({ label: `Start at ${e.start_gr} gr`, onPress: () => f('charge', e.start_gr) });
+    if (e.start_gr && e.max_gr) out.push({ label: 'Plan ladder to max', onPress: planFromPublished });
+    if (e.coal && form.max_headspace_coal !== e.coal) out.push({ label: `OAL ${e.coal}`, onPress: () => applySuggestions([{ field: 'max_headspace_coal', label: 'OAL', value: e.coal, current: String(form.max_headspace_coal || '') }]) });
+    if (e.trim_to && form.trim_len !== e.trim_to) out.push({ label: `Trim ${e.trim_to}`, onPress: () => f('trim_len', e.trim_to) });
+    return out;
+  })();
 
   // published manual data for this cartridge + bullet weight, and the row for the chosen powder
   const manual = useMemo(() => {
@@ -585,6 +622,15 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
           <InputItem label="Brass" value={form.brass || ''} onChange={tf('brass')} keyboard="default" autoCapitalize="words" />
           <InputItem label="Times fired" value={form.brass_fires || ''} onChange={tf('brass_fires')} keyboard="number-pad" />
         </Section>
+        {pub ? (
+          <PublishedCard match={pub} load={{ ...form, ladder: ladderOn ? JSON.stringify(ladder) : '' }} rifle={rifle}
+            actions={pubActions} onEdit={() => router.push(`/load-data/${pub.entry.id}` as any)} />
+        ) : !manual?.row && form.powder && form.bullet && form.bullet_wt ? (
+          <Section style={{ marginTop: 0 }}>
+            <Item icon="book-outline" label="Add published data" sub="Start and max from the maker, for range checks and a ladder plan"
+              onPress={() => router.push({ pathname: '/load-data/[id]', params: { id: 'new', cartridge: loadCartridge(form, rifle), bullet: form.bullet || '', bullet_wt: form.bullet_wt || '', powder: form.powder || '' } } as any)} />
+          </Section>
+        ) : null}
 
         <Text style={commonStyles.sectionTitle}>Seating</Text>
         <View style={st.coalRow}>

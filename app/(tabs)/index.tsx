@@ -164,6 +164,7 @@ export default function Home() {
       </Section>
 
       <Section>
+        <Item icon="book-outline" label="Published load data" sub="Start and max charges from the makers" onPress={() => go('/load-data')} />
         <Item icon="cloud-download-outline" label="Import Garmin CSVs" onPress={() => go('/import')} />
         <Item icon="log-out-outline" tone="danger" label="Sign out" chevron={false} onPress={signOut} />
       </Section>

@@ -1,17 +1,18 @@
 // Guided truing for one load: 1) muzzle velocity, 2) BC from two
 // chronographs, 3) long-range drop. Each step saves into loads.ballistics.
 import { useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, Switch } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator, Switch, TextInput, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { db, Load, Rifle, Session } from '../../lib/supabase';
+import { db, Load, Rifle, Session, uid } from '../../lib/supabase';
 import { C, commonStyles, F } from '../../lib/theme';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { Button, Chips, Field, Note, Row, Segment, Stat, Table, TableRow, useDebounced } from '../../components/Form';
+import { Button, Chips, Field, Note, Row, Section, Segment, Stat, Table, TableRow, useDebounced } from '../../components/Form';
 import { belongsTo, rifleOf } from '../../lib/loadIds';
 import {
-  AtmoText, BallisticProfile, TruingLogEntry, appendLog, atmoFromText, bcWarning, buildInput, chronoRows, num,
+  AtmoText, BallisticProfile, ChronoRow, TruingLogEntry, appendLog, atmoFromText, bcWarning, buildInput, chronoRows, num,
   profileGaps, readProfile, scopeUnit, tempPoints, writeProfile,
 } from '../../lib/ballisticProfile';
 import { densityAltitude } from '../../lib/ballistics/atmosphere';
@@ -20,13 +21,14 @@ import {
   AngleUnit, MIN_SHOTS_FOR_SD, bcRangePlan, bcUncertainty, clickMil, dropTruingPlan, fromMil, mvConfidence,
   mvErrorTable, observedElevationMil, shotsNeeded, solveBcFromVelocities, statsFromShots, tempSensitivity, trueFromDrop,
 } from '../../lib/ballistics/truing';
-import { parseShotView, ParsedXero, XeroShot } from '../../lib/importXero';
+import { parseShotView, ParsedXero, XeroShot, toChronoSession } from '../../lib/importXero';
+import { shortDate } from '../../lib/metrics';
 import { LineChart } from '../../components/Chart';
 import { DragModelName } from '../../lib/ballistics/drag';
 
 type StepKey = 'mv' | 'bc' | 'drop';
 type EnvText = AtmoText & { wind: string; clock: string };
-type SaveFn = (next: BallisticProfile, step: TruingLogEntry['step'], summary: string) => void;
+type SaveFn = (next: BallisticProfile, step: TruingLogEntry['step'], summary: string, extra?: Partial<Load>) => void;
 
 const signed = (v: number, d = 0) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}`;
 const angle = (mil: number, u: AngleUnit) => `${fromMil(mil, u).toFixed(2)} ${u === 'mil' ? 'mil' : 'MOA'}`;
@@ -71,6 +73,7 @@ export default function Truing() {
   const [env,     setEnv]     = useState<EnvText>({ temp: '', pressure: '', humidity: '', altitude: '', wind: '0', clock: '12' });
   const [loading, setLoading] = useState(true);
   const [saving,  setSaving]  = useState(false);
+  const [rangeSessions, setRangeSessions] = useState<Session[]>([]);
 
   useEffect(() => {
     (async () => {
@@ -84,6 +87,7 @@ export default function Truing() {
         setLoad(ld);
         setRifle(rf);
         setProfile(readProfile(ld, rf));
+        setRangeSessions(ss.filter(x => x.load_id === ld.id || (rf ? belongsTo(x, rf) : false)));
         const recent = ss.find(x => x.load_id === ld.id && (x.temp || x.pressure))
           ?? (rf ? ss.find(x => belongsTo(x, rf) && (x.temp || x.pressure)) : undefined);
         if (recent) {
@@ -102,11 +106,11 @@ export default function Truing() {
   }), [air, denv]);
   const input = useMemo(() => (profile && profile.mv > 0 && profile.bc > 0 ? buildInput(profile, rifle, conditions) : null), [profile, rifle, conditions]);
 
-  const save: SaveFn = async (next, stepName, summary) => {
+  const save: SaveFn = async (next, stepName, summary, extra) => {
     if (!load) return;
     setSaving(true);
     const logged = appendLog(next, stepName, summary);
-    const patch: Partial<Load> = { ballistics: writeProfile(logged) };
+    const patch: Partial<Load> = { ...extra, ballistics: writeProfile(logged) };
     if (stepName === 'mv') {
       patch.velocity = String(Math.round(next.mv));
       if (next.mvSd != null) patch.sd = next.mvSd.toFixed(1);
@@ -118,7 +122,19 @@ export default function Truing() {
       return;
     }
     setProfile(logged);
+    setLoad(l => (l ? { ...l, ...patch } : l));
     Alert.alert('Saved', summary);
+  };
+
+  const saveSessions = async (rows: ChronoRow[]) => {
+    if (!load) return;
+    setSaving(true);
+    const patch: Partial<Load> = { chrono_sessions: JSON.stringify(rows) };
+    const { error } = await db.loads.update(load.id, patch);
+    setSaving(false);
+    if (error) { Alert.alert('Save failed', error.message); return; }
+    setLoad(l => (l ? { ...l, ...patch } : l));
+    Alert.alert('Saved', 'Chrono sessions saved.');
   };
 
   if (loading) return <View style={commonStyles.center}><ActivityIndicator color={C.accent} size="large" /></View>;
@@ -153,7 +169,7 @@ export default function Truing() {
           <BcEntry profile={profile} weightGr={profile.weightGr} diameterIn={profile.diameterIn} saving={saving} onSave={save} />
         )}
 
-        {step === 'mv' && <MvStep load={load} profile={profile} input={input} unit={unit} saving={saving} onSave={save} />}
+        {step === 'mv' && <MvStep load={load} profile={profile} input={input} unit={unit} saving={saving} onSave={save} onSaveSessions={saveSessions} rangeSessions={rangeSessions} />}
         {step !== 'mv' && (
           <ConditionsCard env={env} setEnv={setEnv} note={air.note} da={densityAltitude(air.atmo)} />
         )}
@@ -231,10 +247,27 @@ function ConditionsCard({ env, setEnv, note, da }: {
 }
 
 // ── step 1 ────────────────────────────────────────────────────────────────────
-function MvStep({ load, profile, input, unit, saving, onSave }: {
-  load: Load; profile: BallisticProfile; input: SolveInput | null; unit: AngleUnit; saving: boolean; onSave: SaveFn;
+// a range session logged the same day knows the temperature
+function withRangeTemps(rows: ChronoRow[], sessions: Session[]): { rows: ChronoRow[]; filled: Set<string> } {
+  const filled = new Set<string>();
+  const out = rows.map(r => {
+    if (num(r.temp) != null || !r.date) return r;
+    const match = sessions.find(s => s.date === r.date && num(s.temp) != null);
+    if (!match) return r;
+    filled.add(r.id);
+    return { ...r, temp: match.temp };
+  });
+  return { rows: out, filled };
+}
+
+function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, rangeSessions }: {
+  load: Load; profile: BallisticProfile; input: SolveInput | null; unit: AngleUnit; saving: boolean;
+  onSave: SaveFn; onSaveSessions: (rows: ChronoRow[]) => void; rangeSessions: Session[];
 }) {
-  const rows = chronoRows(load).filter(r => num(r.velocity) != null);
+  const [init] = useState(() => withRangeTemps(chronoRows(load), rangeSessions));
+  const [cs,     setCs]     = useState<ChronoRow[]>(init.rows);
+  const [filled]            = useState<Set<string>>(init.filled);
+  const [fresh,  setFresh]  = useState<Set<string>>(new Set());
   const [src,  setSrc]  = useState('');
   const [avg,  setAvg]  = useState(profile.mv ? String(Math.round(profile.mv * 10) / 10) : '');
   const [sd,   setSd]   = useState(profile.mvSd != null ? String(profile.mvSd) : '');
@@ -243,11 +276,42 @@ function MvStep({ load, profile, input, unit, saving, onSave }: {
   const [garminSd, setGarminSd] = useState(true);
   const [planYd, setPlanYd] = useState('1000');
 
-  const pick = (key: string) => {
-    const r = rows.find(x => x.id === key);
-    setSrc(key);
-    if (!r) return;
+  const dirty = JSON.stringify(cs) !== JSON.stringify(chronoRows(load));
+  const upd = (id: string, k: keyof ChronoRow, v: string) => setCs(p => p.map(r => (r.id === id ? { ...r, [k]: v } : r)));
+
+  const pick = (r: ChronoRow) => {
+    setSrc(r.id);
     setAvg(r.velocity); setSd(r.sd || ''); setN(r.n || ''); setTemp(r.temp || '');
+  };
+  // the temperature of the session in use and the MV temperature are the same thing
+  const setTempBoth = (v: string) => { setTemp(v); if (src) upd(src, 'temp', v); };
+  const setRowTemp = (r: ChronoRow, v: string) => { upd(r.id, 'temp', v); if (r.id === src) setTemp(v); };
+
+  const addSession = () => {
+    const row: ChronoRow = { id: uid(), date: new Date().toISOString().slice(0, 10), temp: '', distance: '', velocity: '', sd: '', es: '', group_size: '', n: '' };
+    setCs(p => [...p, row]);
+    setFresh(f => new Set(f).add(row.id));
+  };
+  const removeSession = (id: string) => {
+    setCs(p => p.filter(r => r.id !== id));
+    if (src === id) setSrc('');
+  };
+  const importCsv = async () => {
+    const res = await DocumentPicker.getDocumentAsync({
+      multiple: true, copyToCacheDirectory: true,
+      type: ['text/csv', 'text/comma-separated-values', 'public.comma-separated-values', '*/*'],
+    });
+    if (res.canceled) return;
+    const added: ChronoRow[] = [];
+    for (const asset of res.assets) {
+      try {
+        const parsed = parseShotView(await new File(asset.uri).text());
+        if (parsed.shots.length || parsed.avg) added.push(toChronoSession(parsed));
+      } catch { /* not a ShotView CSV */ }
+    }
+    if (!added.length) { Alert.alert('Nothing imported', 'Pick Garmin ShotView CSV exports.'); return; }
+    const { rows } = withRangeTemps(added, rangeSessions);
+    setCs(p => [...p, ...rows]);
   };
 
   const d = useDebounced({ avg, sd, n, garminSd, planYd }, 300);
@@ -264,10 +328,23 @@ function MvStep({ load, profile, input, unit, saving, onSave }: {
     : []), [stats, input, plan]);
   const planRow = table.find(r => r.rangeYd === plan);
   const needed = stats && planRow ? shotsNeeded(stats.sd, planRow.milPerFps, clickMil(unit) / 2) : MIN_SHOTS_FOR_SD;
-  const ts = useMemo(() => tempSensitivity(tempPoints(load)), [load]);
+
+  const dcs = useDebounced(cs, 300);
+  const pts = useMemo(() => tempPoints({ chrono_sessions: JSON.stringify(dcs) }), [dcs]);
+  const ts = useMemo(() => tempSensitivity(pts), [pts]);
+  const temps = pts.map(p => p.tempF);
+  const span = temps.length ? Math.max(...temps) - Math.min(...temps) : 0;
+  const tempStatus = ts
+    ? `Temperature sensitivity ${signed(ts.fpsPerF, 2)} fps per °F, from ${ts.points} sessions spanning ${ts.spanF.toFixed(0)}°F.`
+    : pts.length === 0
+      ? 'Add the temperature to each session. Two sessions at least 10°F apart measure temperature sensitivity, so the solver can adjust velocity for the day.'
+      : pts.length === 1
+        ? 'One session has a temperature. Add another session on a day at least 10°F warmer or colder, or add the temperature to an older one.'
+        : `Your sessions span ${span.toFixed(0)}°F. Temperature sensitivity needs at least 10°F between the coldest and warmest.`;
 
   const doSave = () => {
-    if (!stats) return;
+    const extra = dirty ? { chrono_sessions: JSON.stringify(cs) } : undefined;
+    if (!stats) { if (dirty) onSaveSessions(cs); return; }
     const t = num(temp);
     const next: BallisticProfile = {
       ...profile,
@@ -275,27 +352,82 @@ function MvStep({ load, profile, input, unit, saving, onSave }: {
       mvTempF: t ?? profile.mvTempF,
       tempSens: ts ? Math.round(ts.fpsPerF * 100) / 100 : profile.tempSens,
     };
-    onSave(next, 'mv', `MV ${stats.mean.toFixed(0)} fps, SD ${stats.sd.toFixed(1)}, ${stats.n} shots${t != null ? ` at ${t}°F` : ''}`);
+    onSave(next, 'mv', `MV ${stats.mean.toFixed(0)} fps, SD ${stats.sd.toFixed(1)}, ${stats.n} shots${t != null ? ` at ${t}°F` : ''}`, extra);
   };
+
+  const filledNote = cs.some(r => filled.has(r.id)) ? ' Temperatures marked "log" came from your range sessions on the same day.' : '';
 
   return (
     <>
       <Text style={styles.lead}>
         Shoot a string over the chronograph and enter the result. Ten shots is the minimum: an SD from fewer is mostly noise.
       </Text>
-      {rows.length > 0 && (
-        <>
-          <Text style={commonStyles.label}>Use a chrono session</Text>
-          <Chips items={rows.map(r => ({ key: r.id, label: `${r.date} · ${r.velocity}` }))} selected={src} onSelect={pick} />
-        </>
-      )}
+
+      <Section title="Chrono sessions" style={{ marginTop: 4 }}
+        actions={[{ label: 'Import CSV', onPress: importCsv }, { label: 'Add', onPress: addSession }]}
+        footer={`Tap a session to use it below. Garmin files don't record temperature, so type it in.${filledNote}`}>
+        {cs.length === 0 ? (
+          <View style={styles.csEmpty}><Text style={styles.csSub}>No sessions yet. Import a Garmin CSV or add one.</Text></View>
+        ) : cs.map(r => fresh.has(r.id) ? (
+          <View key={r.id} style={styles.csNew}>
+            <View style={styles.csNewHead}>
+              <Text style={styles.csDate}>New session</Text>
+              <TouchableOpacity onPress={() => removeSession(r.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Text style={styles.csRemove}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+            <Row>
+              <Mini label="Date" value={r.date} onChange={v => upd(r.id, 'date', v)} keyboard="numbers-and-punctuation" />
+              <Mini label="Temp °F" value={r.temp} onChange={v => setRowTemp(r, v)} keyboard="numbers-and-punctuation" />
+            </Row>
+            <Row>
+              <Mini label="Average fps" value={r.velocity} onChange={v => upd(r.id, 'velocity', v)} />
+              <Mini label="SD" value={r.sd} onChange={v => upd(r.id, 'sd', v)} />
+              <Mini label="Shots" value={r.n || ''} onChange={v => upd(r.id, 'n', v)} keyboard="number-pad" />
+            </Row>
+          </View>
+        ) : (
+          <View key={r.id} style={[styles.csRow, src === r.id && styles.csRowOn]}>
+            <TouchableOpacity style={{ flex: 1 }} activeOpacity={0.6} onPress={() => pick(r)}>
+              <Text style={styles.csDate}>{shortDate(r.date) || 'Undated'}{src === r.id ? '  · in use' : ''}</Text>
+              <Text style={styles.csSub} numberOfLines={1}>
+                {[r.velocity ? `${r.velocity} fps` : '', r.sd ? `SD ${r.sd}` : '', r.n ? `${r.n} shots` : ''].filter(Boolean).join(' · ') || 'No velocity'}
+              </Text>
+            </TouchableOpacity>
+            <View style={[styles.tempBox, num(r.temp) == null && styles.tempBoxEmpty]}>
+              <TextInput style={styles.tempInput} value={r.temp} onChangeText={v => setRowTemp(r, v)}
+                placeholder="Temp" placeholderTextColor={C.muted} keyboardType="numbers-and-punctuation" selectTextOnFocus />
+              <Text style={styles.tempUnit}>{filled.has(r.id) && r.temp ? '°F log' : '°F'}</Text>
+            </View>
+          </View>
+        ))}
+      </Section>
+
+      <Note tone={ts ? (Math.abs(ts.fpsPerF) > 3 ? 'warn' : 'good') : 'info'}>
+        {tempStatus}
+        {ts ? (Math.abs(ts.fpsPerF) > 3 ? ' That is unusually high; check the session temperatures.' : ' It saves with the velocity.') : ''}
+      </Note>
+
+      {ts && pts.length >= 2 && (() => {
+        const xy = pts.map(p => ({ x: p.tempF, y: p.velocity }));
+        const xs = xy.map(p => p.x);
+        const fit = [Math.min(...xs), Math.max(...xs)].map(x => ({ x, y: ts.refVelocity + ts.fpsPerF * (x - ts.refTempF) }));
+        return (
+          <View style={styles.chartCard}>
+            <LineChart series={[{ points: xy, color: C.orange, line: false }, { points: fit, color: C.orange + '99', dots: false }]} xFormat={v => `${Math.round(v)}°`} />
+            <Text style={styles.caption}>Session average velocity by temperature, with the fitted line.</Text>
+          </View>
+        );
+      })()}
+
+      <Text style={commonStyles.sectionTitle}>Muzzle velocity</Text>
       <Row>
         <Field label="Average (fps)" value={avg} onChange={setAvg} />
         <Field label="SD (fps)" value={sd} onChange={setSd} />
       </Row>
       <Row>
         <Field label="Shots" value={n} onChange={setN} keyboard="number-pad" />
-        <Field label="Temp (°F)" value={temp} onChange={setTemp} keyboard="numbers-and-punctuation" />
+        <Field label="Temp (°F)" value={temp} onChange={setTempBoth} keyboard="numbers-and-punctuation" />
       </Row>
       <View style={styles.switchRow}>
         <Text style={styles.switchText}>SD is from a Garmin (divides by n)</Text>
@@ -337,29 +469,22 @@ function MvStep({ load, profile, input, unit, saving, onSave }: {
         </>
       )}
 
-      {ts ? (
-        <Note tone={Math.abs(ts.fpsPerF) > 3 ? 'warn' : 'info'}>
-          {`Temperature sensitivity ${signed(ts.fpsPerF, 2)} fps per °F, from ${ts.points} sessions spanning ${ts.spanF.toFixed(0)}°F.`}
-          {Math.abs(ts.fpsPerF) > 3 ? ' That is unusually high; check the session temperatures.' : ' Saved with the velocity, the solver then adjusts MV for the day.'}
-        </Note>
-      ) : (
-        <Note>Log chrono sessions at temperatures 10°F or more apart and this measures temperature sensitivity, so the solver can adjust MV for the day.</Note>
-      )}
-
-      {ts && (() => {
-        const pts = tempPoints(load).map(p => ({ x: p.tempF, y: p.velocity }));
-        const xs = pts.map(p => p.x);
-        const fit = [Math.min(...xs), Math.max(...xs)].map(x => ({ x, y: ts.refVelocity + ts.fpsPerF * (x - ts.refTempF) }));
-        return pts.length >= 2 ? (
-          <View style={styles.chartCard}>
-            <LineChart series={[{ points: pts, color: C.orange, line: false }, { points: fit, color: C.orange + '99', dots: false }]} xFormat={v => `${Math.round(v)}°`} />
-            <Text style={styles.caption}>Session average velocity by temperature, with the fitted line.</Text>
-          </View>
-        ) : null;
-      })()}
-
-      <Button label={saving ? 'Saving…' : 'Save muzzle velocity'} onPress={doSave} disabled={saving || !stats} />
+      <Button
+        label={saving ? 'Saving…' : stats ? 'Save muzzle velocity' : dirty ? 'Save sessions' : 'Save muzzle velocity'}
+        onPress={doSave} disabled={saving || (!stats && !dirty)}
+      />
     </>
+  );
+}
+
+function Mini({ label, value, onChange, keyboard = 'decimal-pad' }: {
+  label: string; value: string; onChange: (v: string) => void; keyboard?: 'decimal-pad' | 'number-pad' | 'numbers-and-punctuation';
+}) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Text style={styles.miniLabel} numberOfLines={1}>{label}</Text>
+      <TextInput style={styles.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted} keyboardType={keyboard} />
+    </View>
   );
 }
 
@@ -598,4 +723,18 @@ const styles = StyleSheet.create({
   switchText:   { fontFamily: F.regular, color: C.text, fontSize: 13, flex: 1 },
   log:          { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginBottom: 4 },
   chartCard:    { backgroundColor: C.card, borderRadius: 14, padding: 12, marginBottom: 12 },
+  csEmpty:      { padding: 16 },
+  csRow:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 11 },
+  csRowOn:      { backgroundColor: C.accent + '14' },
+  csDate:       { fontFamily: F.semibold, fontSize: 16, color: C.text },
+  csSub:        { fontFamily: F.numMedium, fontSize: 14, color: C.textSoft, marginTop: 2 },
+  csNew:        { padding: 14 },
+  csNewHead:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  csRemove:     { fontFamily: F.semibold, fontSize: 14, color: C.red },
+  tempBox:      { flexDirection: 'row', alignItems: 'baseline', backgroundColor: C.surface, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, minWidth: 96 },
+  tempBoxEmpty: { borderWidth: 1, borderColor: C.accent + '80' },
+  tempInput:    { fontFamily: F.numBold, fontSize: 20, color: C.text, minWidth: 40, textAlign: 'right', padding: 0, fontVariant: ['tabular-nums'] },
+  tempUnit:     { fontFamily: F.regular, fontSize: 13, color: C.muted, marginLeft: 4 },
+  miniLabel:    { fontFamily: F.medium, fontSize: 12, color: C.textSoft, marginBottom: 4, marginTop: 8 },
+  miniInput:    { fontFamily: F.numMedium, backgroundColor: C.surface, borderRadius: 8, color: C.text, fontSize: 16, paddingVertical: 8, paddingHorizontal: 10, fontVariant: ['tabular-nums'] },
 });
