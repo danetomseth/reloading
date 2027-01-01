@@ -13,7 +13,7 @@ import { LoadRow } from '../../components/LoadRow';
 import { toast } from '../../components/Toast';
 import { BarList, ChartPoint, ColumnChart, LineChart } from '../../components/Chart';
 import { assignCodes, belongsTo, cleanCode, parseLoadId } from '../../lib/loadIds';
-import { loadMoa, monthlyTotals, shortDate } from '../../lib/metrics';
+import { isFactory, loadMoa, monthlyTotals, shortDate } from '../../lib/metrics';
 import { num } from '../../lib/ballisticProfile';
 import { chooseSource, pickPhoto } from '../../lib/photos';
 import { clearRiflePhoto, dropRiflePhoto, setRiflePhoto, useRiflePhoto } from '../../lib/riflePhotos';
@@ -115,6 +115,9 @@ function RifleView({ rifle, rifles, loads, sessions, onEdit, onChanged }: {
 
   const mine = useMemo(() => loads.filter(l => belongsTo(l, rifle))
     .sort((a, b) => (parseLoadId(b.load_id)?.seq ?? 0) - (parseLoadId(a.load_id)?.seq ?? 0)), [loads, rifle]);
+  const handloads = mine.filter(l => !isFactory(l));
+  const factoryAmmo = mine.filter(isFactory);
+  const addFactory = () => go(`/load/new?rifle=${rifle.id}&kind=factory`);
   const bars = mine.map(l => ({ l, moa: loadMoa(l) }))
     .filter((x): x is { l: Load; moa: number } => x.moa != null)
     .sort((a, b) => a.moa - b.moa).slice(0, 8);
@@ -163,13 +166,21 @@ function RifleView({ rifle, rifles, loads, sessions, onEdit, onChanged }: {
         <QuickActions actions={[
           { icon: 'clipboard', label: 'Log session', onPress: () => go(`/session/new?rifle=${rifle.id}`) },
           { icon: 'add-circle', label: 'New load', onPress: () => go(`/load/new?rifle=${rifle.id}`) },
+          { icon: 'cube', label: 'Factory ammo', onPress: addFactory },
           { icon: 'speedometer', label: 'Range', onPress: () => router.navigate(`/range?rifle=${rifle.id}&t=${Date.now()}` as any) },
         ]} />
 
-        <Section title={`Loads (${mine.length})`} action="New load" onAction={() => go(`/load/new?rifle=${rifle.id}`)}>
-          {mine.length === 0
+        <Section title={`Loads (${handloads.length})`} action="New load" onAction={() => go(`/load/new?rifle=${rifle.id}`)}>
+          {handloads.length === 0
             ? <Item label="No loads yet" sub={`New loads are numbered ${code}-001, ${code}-002 and so on.`} onPress={() => go(`/load/new?rifle=${rifle.id}`)} />
-            : mine.map(l => <LoadRow key={l.id} load={l} onPress={() => go(`/load/${l.id}`)} />)}
+            : handloads.map(l => <LoadRow key={l.id} load={l} onPress={() => go(`/load/${l.id}`)} />)}
+        </Section>
+
+        <Section title={`Factory ammo (${factoryAmmo.length})`} action="Add" onAction={addFactory}
+          footer={factoryAmmo.length ? 'Factory ammo works like a load: log sessions, plot groups and use it in the solver.' : undefined}>
+          {factoryAmmo.length === 0
+            ? <Item icon="cube-outline" tint={C.blue} label="Add factory ammo" sub="Store-bought ammo for this rifle: maker, bullet, BC and box velocity." onPress={addFactory} />
+            : factoryAmmo.map(l => <LoadRow key={l.id} load={l} onPress={() => go(`/load/${l.id}`)} />)}
         </Section>
 
         {dope.length > 0 && (

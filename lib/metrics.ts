@@ -47,10 +47,20 @@ export function headline(l: Partial<Load>): string {
   return '';
 }
 
-export const recipe = (l: Partial<Load>) => [
-  l.bullet ? `${l.bullet}${l.bullet_wt ? ` ${l.bullet_wt}gr` : ''}` : '',
-  l.powder ? `${l.powder}${l.charge ? ` ${l.charge}gr` : ''}` : '',
-].filter(Boolean).join(', ');
+// Factory (store-bought) ammo lives in the loads table with kind 'factory', so
+// sessions, groups, the Range tab and the solver treat it like any load.
+export const isFactory = (l?: Partial<Load> | null) => l?.kind === 'factory';
+
+// "Hornady Precision Hunter" for factory ammo
+export const factoryName = (l: Partial<Load>) => [l.maker, l.product].filter(Boolean).join(' ');
+
+export const recipe = (l: Partial<Load>) => isFactory(l)
+  ? ['Factory', factoryName(l), l.bullet_wt ? `${l.bullet_wt}gr${l.bullet ? ` ${l.bullet}` : ''}` : l.bullet || '']
+      .filter(Boolean).join(' · ')
+  : [
+    l.bullet ? `${l.bullet}${l.bullet_wt ? ` ${l.bullet_wt}gr` : ''}` : '',
+    l.powder ? `${l.powder}${l.charge ? ` ${l.charge}gr` : ''}` : '',
+  ].filter(Boolean).join(', ');
 
 // best load: status first, then tightest group, then lowest SD
 export function pickBest(loads: Load[]): Load | null {

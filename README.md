@@ -100,6 +100,14 @@ temperature, station pressure, humidity and wind. Connection code: `lib/kestrel.
   remove holes and mark the aim point. Code: `lib/vision/`. Check it with `scripts/vision` (synthetic targets with known holes).
 - **Rifle photos**: rifle page → *Add a photo*. Stored in Supabase Storage, cached on the phone for offline use.
 
+## Factory ammo on a rifle
+Run `supabase-migration-factory-ammo.sql` once in the Supabase SQL editor (adds `kind`, `maker` and `product` to `loads`).
+Then rifle page → *Factory ammo* (quick action or the *Factory ammo* section), or pick *Factory ammo* under *Ammo type*
+on any new load. Factory ammo is a row in `loads` with `kind = 'factory'`, numbered like a load (25CM-008), so range
+sessions, plotted groups, chrono imports, the Range tab, Truing and the solver all work with it. Its form asks for maker,
+product, bullet, weight, BC, velocity (box number until chronographed), caliber and lot number, and skips powder,
+seating, case prep, published data and ladders. Handloads still save without the migration.
+
 ## Your own published load data (Supabase)
 Run `supabase-migration-load-data.sql` once in the Supabase SQL editor. Then Home → *Published load data* (also at the
 bottom of the Loads tab) lists your published data by cartridge and the bullet/powder combinations your loads use that have none.
