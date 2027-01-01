@@ -30,9 +30,8 @@ import { LineChart } from '../../components/Chart';
 import { PublishedCard } from '../../components/LoadDataCard';
 import { findPublished, ladderPlan as publishedLadderPlan, loadCartridge } from '../../lib/loadData';
 import { CASE_PREP, LadderStep, factoryName, isFactory, ladderSteps, loadMoa, longDate, shortDate } from '../../lib/metrics';
+import { migrationHint } from '../../lib/migrationHint';
 
-const MIGRATION_HINT = '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor, then try again.';
-const FACTORY_HINT = '\n\nFactory ammo needs supabase-migration-factory-ammo.sql. Run it in the Supabase SQL editor, then try again.';
 const STATUSES = ['testing', 'promising', 'proven', 'retired'] as const;
 type Status = typeof STATUSES[number];
 const CSV_TYPES = ['text/csv', 'text/comma-separated-values', 'public.comma-separated-values', '*/*'];
@@ -610,9 +609,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
     }
     if (error) {
       setSaving(false);
-      const hint = !/column/i.test(error.message) ? ''
-        : /\b(kind|maker|product)\b/.test(error.message) || factory ? FACTORY_HINT : MIGRATION_HINT;
-      Alert.alert('Save failed', error.message + hint);
+      Alert.alert('Save failed', error.message + migrationHint(error.message));
       return;
     }
     // sync group memberships — only the groups whose membership changed

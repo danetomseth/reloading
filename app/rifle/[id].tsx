@@ -17,8 +17,8 @@ import { isFactory, loadMoa, monthlyTotals, shortDate } from '../../lib/metrics'
 import { num } from '../../lib/ballisticProfile';
 import { chooseSource, pickPhoto } from '../../lib/photos';
 import { clearRiflePhoto, dropRiflePhoto, setRiflePhoto, useRiflePhoto } from '../../lib/riflePhotos';
+import { migrationHint } from '../../lib/migrationHint';
 
-const MIGRATION_HINT = '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor, then try again.';
 
 const empty = (): Partial<Rifle> => ({
   id: uid(), name: '', caliber: '', barrel_len: '', twist: '',
@@ -274,7 +274,7 @@ function RifleEditor({ initial, isNew, rifles, onSaved, onCancel, onDeleted }: {
       await db.sessions.updateWhere('rifle_id', initial.id, { rifle: form.name });
     }
     setSaving(false);
-    if (error) { Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? MIGRATION_HINT : '')); return; }
+    if (error) { Alert.alert('Save failed', error.message + migrationHint(error.message)); return; }
     toast(isNew ? 'Rifle added' : 'Changes saved');
     onSaved(form.id!);
   };

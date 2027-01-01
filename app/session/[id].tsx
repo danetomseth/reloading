@@ -22,6 +22,7 @@ import { KestrelFill, kestrelText } from '../../components/Kestrel';
 import { RANK, headline, recipe, shortDate } from '../../lib/metrics';
 import { todayYmd } from '../../lib/dates';
 import { onGroupMeasured } from '../../lib/groupHandoff';
+import { migrationHint } from '../../lib/migrationHint';
 
 type RangeRow = { id: string; range: string; calc_drop: string; obs_drop: string; wind: string; windage_hold: string };
 type Prefill = {
@@ -30,7 +31,6 @@ type Prefill = {
 };
 type Start = { form: Partial<Session>; ranges: RangeRow[]; hint: string };
 
-const MIGRATION_HINT = '\n\nRun supabase-migration-ids-ballistics.sql in the Supabase SQL editor, then try again.';
 const withCommas = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const DISTANCES = ['100', '200', '300', '400', '500', '600', '800', '1000'];
 
@@ -270,7 +270,7 @@ export default function SessionScreen() {
       updated_at: now, created_at: form.created_at || now,
     });
     setSaving(false);
-    if (error) { Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? MIGRATION_HINT : '')); return; }
+    if (error) { Alert.alert('Save failed', error.message + migrationHint(error.message)); return; }
     done.current = true;
     if (isNew) clearDraft();
     toast(isNew ? 'Session saved' : 'Changes saved');

@@ -22,6 +22,7 @@ import { num, scopeUnit } from '../../lib/ballisticProfile';
 import { fromMil } from '../../lib/ballistics/truing';
 import { PlottedGroup, Shot, groupStats, inchesToMoa, sampleNote } from '../../lib/groups';
 import { sendGroupMeasured } from '../../lib/groupHandoff';
+import { migrationHint } from '../../lib/migrationHint';
 
 const SCALES = [{ key: '1', label: '2" view' }, { key: '2', label: '4" view' }, { key: '4', label: '8" view' }, { key: '8', label: '16" view' }];
 
@@ -100,7 +101,7 @@ export default function TargetScreen() {
     const { error } = await db.loads.update(load.id, patch);
     setSaving(false);
     if (error) {
-      Alert.alert('Save failed', error.message + (/column/i.test(error.message) ? '\n\nRun supabase-migration-ids-ballistics.sql first.' : ''));
+      Alert.alert('Save failed', error.message + migrationHint(error.message));
       return;
     }
     success();
