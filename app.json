@@ -34,6 +34,14 @@
           "resizeMode": "contain",
           "backgroundColor": "#0a0f1a"
         }
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [],
+          "bluetoothAlwaysPermission": "LRS Tracker connects to your Kestrel and other shooting gear over Bluetooth to read weather and ranges."
+        }
       ]
     ],
     "experiments": {

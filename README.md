@@ -39,8 +39,8 @@ The first run builds the dev client into the Simulator (several minutes). After 
 If the dev build is already installed on your phone, `npx expo start`, then open the LRS Tracker dev app on the phone (same Wi-Fi) and pick the server. JS changes reload live. You only need a new EAS build when native modules change.
 
 ## Notes
-- No native modules — works in Expo Go out of the box
-- BLE (Kestrel) requires Xcode build — add later
+- Bluetooth (Kestrel) is a native module: it needs a new dev build (`eas build --profile development --platform ios`).
+  Expo Go, the browser and the Simulator can't use Bluetooth; there the Kestrel screens say a new build is needed.
 - Data syncs via Supabase
 
 ## Load IDs and ballistics (October 2026 update)
@@ -63,3 +63,13 @@ Published load tables live in `lib/manualData.ts` (currently Hornady 12th Editio
 When a load's caliber or rifle name matches a cartridge there and the bullet weight matches, the load form shows the published
 start-to-max charges for the chosen powder, can plan a ladder from start toward max, and can fill primer, brass, trim length and Hornady COAL.
 Charges above the published max are flagged. To add more, send screenshots of the manual pages and copy a table block in that file.
+
+## Kestrel weather (January 2027 update)
+Home → Devices → **Kestrel**. Turn the Kestrel's Bluetooth on (Menu → Connections → Bluetooth), tap Connect, then
+**Match to your Kestrel** once: type what its screen shows (temperature, humidity, station pressure, wind) and the app
+learns where each value sits in the LiNK data (`lib/kestrelDecode.ts`), remembered on the phone. Kestrel doesn't
+publish that format, so it's learned rather than hard-coded.
+
+After that, the Ballistics tab, Field mode and the session form show the live reading with a one-tap **Fill** for
+temperature, station pressure, humidity and wind. Connection code: `lib/kestrel.ts` and `lib/ble.ts`.
+**Home → Devices → Bluetooth devices** logs everything a device sends, for debugging or adding other gear.

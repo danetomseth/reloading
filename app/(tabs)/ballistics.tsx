@@ -7,6 +7,7 @@ import { C, Type, commonStyles, F } from '../../lib/theme';
 import { Button, Chips, Disclosure, InputItem, Note, Section, Segment, useDebounced } from '../../components/Form';
 import { BarList, LineChart } from '../../components/Chart';
 import { Reticle, WindDial } from '../../components/Visuals';
+import { KestrelFill, kestrelText } from '../../components/Kestrel';
 import { belongsTo } from '../../lib/loadIds';
 import {
   BallisticProfile, atmoFromText, bcWarning, effectiveMv, num, parseTwist, readProfile, rifleSetup, scopeUnit, writeProfile,
@@ -272,6 +273,13 @@ export default function Ballistics() {
         <InputItem label="Humidity" value={env.humidity} onChange={setE('humidity')} unit="%" keyboard="number-pad" />
         <InputItem label="Altitude" value={env.altitude} onChange={setE('altitude')} unit="ft" placeholder="optional" keyboard="number-pad" />
       </Section>
+      <KestrelFill fields={['temp', 'pressure', 'humidity', 'wind']} onFill={v => setEnv(e => ({
+        ...e,
+        ...(v.temp != null ? { temp: kestrelText('temp', v.temp) } : {}),
+        ...(v.pressure != null ? { pressure: kestrelText('pressure', v.pressure) } : {}),
+        ...(v.humidity != null ? { humidity: kestrelText('humidity', v.humidity) } : {}),
+        ...(v.wind != null ? { wind: kestrelText('wind', v.wind) } : {}),
+      }))} />
 
       <Section title="Wind" plain>
         <View style={st.windRow}>

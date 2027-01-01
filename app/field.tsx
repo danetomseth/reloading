@@ -14,6 +14,7 @@ import { SyncStatus } from '../components/SyncStatus';
 import { C, F, Type, commonStyles } from '../lib/theme';
 import { Chips, EmptyState, InputItem, Section, Segment, useDebounced } from '../components/Form';
 import { Reticle, WindDial } from '../components/Visuals';
+import { KestrelFill, kestrelText } from '../components/Kestrel';
 import { belongsTo } from '../lib/loadIds';
 import { atmoFromText, bcWarning, buildInput, num, readProfile, scopeUnit } from '../lib/ballisticProfile';
 import { densityAltitude } from '../lib/ballistics/atmosphere';
@@ -309,6 +310,11 @@ export default function Field() {
                     <Text style={Type.caption}>Tap where it comes from; 12 is the target. Give a range for gusts.</Text>
                   </View>
                 </View>
+                <KestrelFill fields={['wind']} label="Use" onFill={v => {
+                  if (v.wind == null) return;
+                  const w = kestrelText('wind', v.wind);
+                  set({ windLo: w, windHi: w });
+                }} />
                 <Text style={[commonStyles.label, { marginTop: 14 }]}>Moving target</Text>
                 <Chips items={['0', '2', '3', '4', '5'].map(k => ({ key: k, label: k === '0' ? 'None' : `${k} mph` }))} selected={s.mover} onSelect={k => set({ mover: k })} />
               </>
@@ -322,6 +328,11 @@ export default function Field() {
                   <InputItem label="Humidity" value={s.humidity} onChange={v => set({ humidity: v })} unit="%" placeholder="50" keyboard="number-pad" />
                   <InputItem label="Altitude" value={s.altitude} onChange={v => set({ altitude: v })} unit="ft" placeholder="optional" keyboard="number-pad" />
                 </Section>
+                <KestrelFill fields={['temp', 'pressure', 'humidity']} onFill={v => set({
+                  ...(v.temp != null ? { temp: kestrelText('temp', v.temp) } : {}),
+                  ...(v.pressure != null ? { pressure: kestrelText('pressure', v.pressure) } : {}),
+                  ...(v.humidity != null ? { humidity: kestrelText('humidity', v.humidity) } : {}),
+                })} />
                 {lastSession && (
                   <TouchableOpacity style={st.linkBtn} activeOpacity={0.6}
                     onPress={() => set({ temp: lastSession.temp || '', pressure: lastSession.pressure || '', humidity: lastSession.humidity || '', altitude: lastSession.altitude || '' })}>

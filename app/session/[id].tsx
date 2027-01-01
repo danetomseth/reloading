@@ -11,6 +11,7 @@ import { solve } from '../../lib/ballistics/solver';
 import { fromMil } from '../../lib/ballistics/truing';
 import { Button, Chips, HeaderButton, InputItem, NotesInput, Row, Section } from '../../components/Form';
 import { LineChart } from '../../components/Chart';
+import { KestrelFill, kestrelText } from '../../components/Kestrel';
 import { shortDate } from '../../lib/metrics';
 
 type RangeRow = { id: string; range: string; calc_drop: string; obs_drop: string; wind: string; windage_hold: string };
@@ -165,6 +166,14 @@ export default function SessionScreen() {
           <InputItem label="Wind" value={form.wind_speed || ''} onChange={f('wind_speed')} unit="mph" />
           <InputItem label="Wind from" value={form.wind_dir || ''} onChange={f('wind_dir')} placeholder="3 o'clock" keyboard="default" />
         </Section>
+        <KestrelFill fields={['temp', 'pressure', 'humidity', 'wind', 'da']} onFill={v => setForm(p => ({
+          ...p,
+          ...(v.temp != null ? { temp: kestrelText('temp', v.temp) } : {}),
+          ...(v.pressure != null ? { pressure: kestrelText('pressure', v.pressure) } : {}),
+          ...(v.humidity != null ? { humidity: kestrelText('humidity', v.humidity) } : {}),
+          ...(v.wind != null ? { wind_speed: kestrelText('wind', v.wind) } : {}),
+          ...(v.da != null ? { density_alt: kestrelText('da', v.da) } : {}),
+        }))} />
 
         <Section title="Scope">
           <InputItem label="Elevation" value={form.clicks_up || ''} onChange={f('clicks_up')} unit="clicks" keyboard="numbers-and-punctuation" />
