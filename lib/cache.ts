@@ -14,7 +14,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { supabase } from './client';
 
-export type Table = 'rifles' | 'loads' | 'sessions' | 'groups';
+// load_data (published load data) needs supabase-migration-load-data.sql; it's left out of
+// TABLES so prefetch doesn't hit a missing table. Its screens cache it when opened.
+export type Table = 'rifles' | 'loads' | 'sessions' | 'groups' | 'load_data';
 export const TABLES: Table[] = ['rifles', 'loads', 'sessions', 'groups'];
 
 type Row = { id: string; [k: string]: unknown };
@@ -377,9 +379,10 @@ export function startSync(): void {
 export async function clearOfflineData(): Promise<void> {
   outbox = [];
   failed = [];
-  TABLES.forEach(t => { delete mem[t]; });
+  const all: Table[] = [...TABLES, 'load_data'];
+  all.forEach(t => { delete mem[t]; });
   try {
-    await AsyncStorage.multiRemove([...TABLES.map(key), OUTBOX_KEY, FAILED_KEY]);
+    await AsyncStorage.multiRemove([...all.map(key), OUTBOX_KEY, FAILED_KEY]);
   } catch {
     // best-effort
   }

@@ -61,7 +61,10 @@ export default function Reloads() {
 
   return (
     <View style={commonStyles.screen}>
-      <Tabs.Screen options={{ headerRight: () => <HeaderButton icon="add" inset onPress={() => go(newPath)} /> }} />
+      <Tabs.Screen options={{
+        headerLeft: () => <HeaderButton icon="book-outline" inset onPress={() => go('/load-data')} />,
+        headerRight: () => <HeaderButton icon="add" inset onPress={() => go(newPath)} />,
+      }} />
       <View style={st.top}>
         <Segment
           options={[{ value: 'loads', label: `Loads ${loads.length}` }, { value: 'groups', label: `Groups ${groups.length}` }]}

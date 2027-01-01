@@ -39,8 +39,9 @@ The first run builds the dev client into the Simulator (several minutes). After 
 If the dev build is already installed on your phone, `npx expo start`, then open the LRS Tracker dev app on the phone (same Wi-Fi) and pick the server. JS changes reload live. You only need a new EAS build when native modules change.
 
 ## Notes
-- Bluetooth (Kestrel) is a native module: it needs a new dev build (`eas build --profile development --platform ios`).
-  Expo Go, the browser and the Simulator can't use Bluetooth; there the Kestrel screens say a new build is needed.
+- Native modules (Bluetooth, camera/photos, image resizing) need a new dev build
+  (`eas build --profile development --platform ios`). Expo Go, the browser and the Simulator can't use Bluetooth or the camera;
+  older builds keep working and the photo and Bluetooth screens say an update is needed.
 - Data syncs via Supabase
 
 ## Load IDs and ballistics (October 2026 update)
@@ -73,3 +74,23 @@ publish that format, so it's learned rather than hard-coded.
 After that, the Ballistics tab, Field mode and the session form show the live reading with a one-tap **Fill** for
 temperature, station pressure, humidity and wind. Connection code: `lib/kestrel.ts` and `lib/ble.ts`.
 **Home → Devices → Bluetooth devices** logs everything a device sends, for debugging or adding other gear.
+
+## Photos and group measuring
+1. In Supabase → SQL Editor, run `supabase-migration-photos.sql` once (adds `rifles.photo` and a private `rifle-photos` storage bucket with per-user access).
+2. `npm install`, then build: `eas build --profile preview --platform ios` and install the build.
+
+- **Measure a group from a photo** (load → *Measure a target photo*): finds the 1" grid, corrects perspective with a
+  homography fitted to every grid line, finds holes (touching holes split by circle fitting), and lets you tap to add or
+  remove holes and mark the aim point. Code: `lib/vision/`. Check it with `scripts/vision` (synthetic targets with known holes).
+- **Rifle photos**: rifle page → *Add a photo*. Stored in Supabase Storage, cached on the phone for offline use.
+
+## Your own published load data (Supabase)
+Run `supabase-migration-load-data.sql` once in the Supabase SQL editor. Then Home → *Published load data* (or the book
+icon on Reloads) lists your published data by cartridge and the bullet/powder combinations your loads use that have none.
+
+- Rows are copied by hand from the maker's current data (Hodgdon, Alliant, Vihtavuori, Sierra, Hornady…, linked from the
+  screen) with source, page and the date checked. Nothing is bundled: Hornady's data is paid and Sierra's sheets say
+  "do not redistribute", and charge weights should never come from anywhere but the current source.
+- On a load: where its charge sits between start and max, a ladder planned from start to max (never past it), the
+  book's COAL and trim length, and warnings when a charge is over max or the measured velocity is well above the book
+  for that charge (allowing ~25 fps per inch of barrel difference). Logic: `lib/loadData.ts`.

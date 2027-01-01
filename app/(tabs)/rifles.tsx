@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { View, Text, ScrollView, RefreshControl, ActivityIndicator, TouchableOpacity, StyleSheet, LayoutAnimation } from 'react-native';
+import { View, Text, ScrollView, RefreshControl, ActivityIndicator, TouchableOpacity, StyleSheet, LayoutAnimation, Image } from 'react-native';
 import { useRouter, useFocusEffect, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { db, Rifle, Load } from '../../lib/supabase';
@@ -9,8 +9,18 @@ import { EmptyState, HeaderButton } from '../../components/Form';
 import { assignCodes, belongsTo } from '../../lib/loadIds';
 import { headline, pickBest } from '../../lib/metrics';
 import { groupByCaliber, nameWithin } from '../../lib/calibers';
+import { useRiflePhoto } from '../../lib/riflePhotos';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function Thumb({ path }: { path?: string | null }) {
+  const uri = useRiflePhoto(path, 'thumb');
+  return (
+    <View style={st.thumb}>
+      {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : <Ionicons name="image-outline" size={18} color={C.muted} />}
+    </View>
+  );
+}
 
 export default function Rifles() {
   const router = useRouter();
@@ -34,6 +44,7 @@ export default function Rifles() {
   useFocusEffect(useCallback(() => { fetch(); }, []));
 
   const codes = useMemo(() => assignCodes(rifles), [rifles]);
+  const anyPhoto = rifles.some(r => !!r.photo);
   const groups = useMemo(() => groupByCaliber(rifles), [rifles]);
   const loadsOf = (r: Rifle) => loads.filter(l => belongsTo(l, r));
 
@@ -109,6 +120,7 @@ export default function Rifles() {
                       <TouchableOpacity key={r.id} activeOpacity={0.6} onPress={() => router.push(`/rifle/${r.id}` as any)}>
                         {i > 0 && <View style={st.sep} />}
                         <View style={st.row}>
+                          {anyPhoto && <Thumb path={r.photo} />}
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={st.rowTitle} numberOfLines={1}>{nameWithin(r, g.label)}</Text>
                             <Text style={st.rowSub} numberOfLines={1}>
@@ -152,4 +164,5 @@ const st = StyleSheet.create({
   rowSub:     { fontFamily: F.regular, fontSize: 14, color: C.textSoft, marginTop: 2 },
   code:       { borderWidth: 1, borderColor: C.accent + '70', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
   codeText:   { fontFamily: F.numMedium, fontSize: 13, color: C.accent, letterSpacing: 0.4 },
+  thumb:      { width: 46, height: 46, borderRadius: 9, overflow: 'hidden', backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center' },
 });
