@@ -7,6 +7,7 @@ import {
   ActivityIndicator, LayoutAnimation, Platform, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { C, commonStyles, F, HIT, R, alpha } from '../lib/theme';
 import { tick } from '../lib/feedback';
 
@@ -251,6 +252,21 @@ export function HeaderButton({ label, icon, onPress, disabled, inset }: {
     </TouchableOpacity>
   );
 }
+
+// Back arrow for every pushed screen, used in place of the system back button.
+// iOS 27 can leave the system back button blank and dead after a screen's header
+// items change a few times (Apple forums thread 846016), which is what froze
+// Load data, New session and the load page. A plain header button isn't affected.
+export function HeaderBack() {
+  const onPress = () => { if (router.canGoBack()) router.back(); else router.replace('/'); };
+  return (
+    <TouchableOpacity onPress={onPress} hitSlop={HIT} style={{ paddingRight: 4 }}
+      accessibilityRole="button" accessibilityLabel="Back">
+      <Ionicons name="chevron-back" size={28} color={C.accent} />
+    </TouchableOpacity>
+  );
+}
+export const headerBack = () => <HeaderBack />;
 
 // A search field, used above lists and inside picker sheets.
 export function SearchBox({ value, onChange, placeholder = 'Search', autoFocus, style }: {
