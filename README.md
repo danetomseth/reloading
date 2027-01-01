@@ -57,3 +57,9 @@ Ballistics engine: `lib/ballistics/` (point-mass RK4, G1/G7, truing). After chan
 All data (rifles, loads, sessions, groups) is kept on the phone and refreshed on every launch, foreground and pull-to-refresh, so everything is viewable with no signal.
 Edits made offline are saved on the phone straight away and synced in order when the connection returns; Home and Field mode show a banner while changes are waiting.
 The data layer is `lib/cache.ts` (reads: `cachedList` / `cachedGet`; writes go through `db.*` → `offlineWrite`). Signing out clears the offline copy.
+
+## Manual load data
+Published load tables live in `lib/manualData.ts` (currently Hornady 12th Edition, 300 Norma Mag: 220 ELD-X and 250 A-Tip Match).
+When a load's caliber or rifle name matches a cartridge there and the bullet weight matches, the load form shows the published
+start-to-max charges for the chosen powder, can plan a ladder from start toward max, and can fill primer, brass, trim length and Hornady COAL.
+Charges above the published max are flagged. To add more, send screenshots of the manual pages and copy a table block in that file.
