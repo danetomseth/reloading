@@ -1,10 +1,21 @@
-import { useEffect, useState } from 'react';
-import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
-import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
+// A group collects loads to compare side by side: a powder test, a match
+// lineup. Opening one shows the comparison; Edit changes what is in it.
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { useLocalSearchParams, useRouter, Stack, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { db, Group, Load, uid, parseLoadIds } from '../../lib/supabase';
+import { db, Group, Load, Rifle, uid, parseLoadIds } from '../../lib/supabase';
 import { cachedList, cachedGet } from '../../lib/cache';
-import { C, commonStyles, statusColor, F } from '../../lib/theme';
+import { C, F, Type, commonStyles, statusColor } from '../../lib/theme';
+import { Button, EmptyState, HeaderButton, InputItem, NotesInput, SearchBox, Section } from '../../components/Form';
+import { Page } from '../../components/Screen';
+import { LoadRow } from '../../components/LoadRow';
+import { toast } from '../../components/Toast';
+import { BarList } from '../../components/Chart';
+import { rifleOf } from '../../lib/loadIds';
+import { loadMoa, recipe } from '../../lib/metrics';
+import { num } from '../../lib/ballisticProfile';
+import { tick } from '../../lib/feedback';
 
 const emptyGroup = (): Partial<Group> => ({
   id: uid(), name: '', load_ids: '[]', notes: '',
@@ -14,30 +25,47 @@ export default function GroupDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router  = useRouter();
   const isNew   = id === 'new';
-  const [form,     setForm]     = useState<Partial<Group>>(emptyGroup());
+  const [group,    setGroup]    = useState<Group | null>(null);
+  const [form,     setForm]     = useState<Partial<Group>>(emptyGroup);
   const [loads,    setLoads]    = useState<Load[]>([]);
+  const [rifles,   setRifles]   = useState<Rifle[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [loading,  setLoading]  = useState(!isNew);
+  const [editing,  setEditing]  = useState(isNew);
+  const [loading,  setLoading]  = useState(true);
   const [saving,   setSaving]   = useState(false);
   const [filter,   setFilter]   = useState('');
+  const page = useRef<ScrollView>(null);
 
-  useEffect(() => {
-    cachedList<Load>('loads', db.loads.getAll()).then(setLoads);
-    if (isNew) return;
-    cachedGet<Group>('groups', db.groups.get(id), id).then((data) => {
-      if (data) { setForm(data); setSelected(new Set(parseLoadIds(data.load_ids))); }
-      setLoading(false);
+  const refresh = useCallback(async () => {
+    const [ls, rs] = await Promise.all([
+      cachedList<Load>('loads', db.loads.getAll()),
+      cachedList<Rifle>('rifles', db.rifles.getAll()),
+    ]);
+    setLoads(ls);
+    setRifles(rs);
+    if (!isNew) setGroup(await cachedGet<Group>('groups', db.groups.get(id), id));
+    setLoading(false);
+  }, [id, isNew]);
+
+  useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
+
+  const startEdit = () => {
+    if (group) { setForm(group); setSelected(new Set(parseLoadIds(group.load_ids))); }
+    setFilter('');
+    setEditing(true);
+  };
+
+  const toggle = (loadId: string) => {
+    tick();
+    setSelected(prev => {
+      const next = new Set(prev);
+      next.has(loadId) ? next.delete(loadId) : next.add(loadId);
+      return next;
     });
-  }, [id]);
-
-  const toggle = (loadId: string) => setSelected(prev => {
-    const next = new Set(prev);
-    next.has(loadId) ? next.delete(loadId) : next.add(loadId);
-    return next;
-  });
+  };
 
   const save = async () => {
-    if (!form.name?.trim()) { Alert.alert('Name required', 'Give the group a name.'); return; }
+    if (!form.name?.trim()) { toast('Give the group a name first', 'warn'); page.current?.scrollTo({ y: 0, animated: true }); return; }
     setSaving(true);
     const now = new Date().toISOString();
     const { error } = await db.groups.upsert({
@@ -47,87 +75,129 @@ export default function GroupDetail() {
     });
     setSaving(false);
     if (error) { Alert.alert('Save failed', error.message); return; }
-    router.back();
+    toast(isNew ? 'Group saved' : 'Changes saved');
+    if (isNew) router.replace(`/group/${form.id}` as any);
+    else { setEditing(false); refresh(); }
   };
 
-  const del = () => Alert.alert('Delete Group', 'This only deletes the group, not the loads in it.', [
+  const del = () => Alert.alert('Delete this group?', 'Only the group is removed. The loads in it stay.', [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: async () => { await db.groups.delete(form.id!); router.back(); } },
+    { text: 'Delete', style: 'destructive', onPress: async () => { await db.groups.delete(form.id!); toast('Group deleted', 'info'); router.back(); } },
   ]);
+
+  const members = useMemo(() => {
+    const ids = new Set(parseLoadIds(group?.load_ids));
+    return loads.filter(l => ids.has(l.id));
+  }, [group, loads]);
 
   if (loading) return <View style={commonStyles.center}><ActivityIndicator color={C.accent} size="large" /></View>;
 
-  const filtered = loads.filter(l =>
-    !filter || [l.load_id, l.rifle, l.bullet, l.powder, l.lot_number].some(v => v?.toLowerCase().includes(filter.toLowerCase()))
-  );
+  // ── editing ────────────────────────────────────────────────────────────────
+  if (editing) {
+    const q = filter.trim().toLowerCase();
+    const filtered = loads.filter(l => !q || [l.load_id, l.rifle, l.bullet, l.powder, l.lot_number].some(v => v?.toLowerCase().includes(q)));
+    return (
+      <>
+        <Stack.Screen options={{
+          title: isNew ? 'New group' : 'Edit group',
+          headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={() => setEditing(false)} />,
+          headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
+        }} />
+        <Page ref={page} footer={
+          <Button label={isNew ? 'Save group' : 'Save changes'} onPress={save} loading={saving} style={{ marginTop: 0 }} />
+        }>
+          <Section title="Group" style={{ marginTop: 4 }}>
+            <InputItem label="Name" value={form.name || ''} onChange={v => setForm(p => ({ ...p, name: v }))}
+              placeholder="Match loads" keyboard="default" autoCapitalize="sentences" autoFocus={isNew} />
+            <NotesInput value={form.notes || ''} onChange={v => setForm(p => ({ ...p, notes: v }))} placeholder="What this group is for" />
+          </Section>
+
+          <Section title={`Loads in this group (${selected.size})`}
+            header={loads.length > 8 ? <SearchBox value={filter} onChange={setFilter} placeholder="Search loads" style={{ marginBottom: 10 }} /> : undefined}>
+            {filtered.map(l => {
+              const on = selected.has(l.id);
+              return (
+                <TouchableOpacity key={l.id} style={st.pick} activeOpacity={0.6} onPress={() => toggle(l.id)}
+                  accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={l.load_id || 'Load'}>
+                  <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={26} color={on ? C.accent : C.muted} />
+                  <View style={st.pickMain}>
+                    <Text style={[st.pickId, on && { color: C.accent }]} numberOfLines={1}>{l.load_id || 'No ID yet'}</Text>
+                    <Text style={st.pickSub} numberOfLines={2}>{[rifleOf(l, rifles)?.name ?? l.rifle, recipe(l)].filter(Boolean).join(' · ')}</Text>
+                  </View>
+                  <Text style={[st.pickStatus, { color: statusColor(l.status) }]}>{l.status || 'testing'}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </Section>
+          {filtered.length === 0 ? (
+            <Text style={st.none}>{loads.length ? 'No load matches that search.' : 'No loads yet. Add loads first, then group them.'}</Text>
+          ) : null}
+
+          {!isNew && <Button label="Delete group" kind="danger" onPress={del} style={{ marginTop: 28 }} />}
+        </Page>
+      </>
+    );
+  }
+
+  // ── the comparison ─────────────────────────────────────────────────────────
+  if (!group) return <EmptyState icon="alert-circle-outline" title="Group not found" body="It may have been deleted, or it hasn't synced to this phone yet." />;
+
+  const go = (path: string) => router.push(path as any);
+  const label = (l: Load) => l.load_id || l.bullet || 'Load';
+  const byGroup = members.map(l => ({ l, moa: loadMoa(l) }))
+    .filter((x): x is { l: Load; moa: number } => x.moa != null).sort((a, b) => a.moa - b.moa);
+  const bySd = members.map(l => ({ l, sd: num(l.sd) }))
+    .filter((x): x is { l: Load; sd: number } => x.sd != null && x.sd > 0).sort((a, b) => a.sd - b.sd);
+  const byVel = members.map(l => ({ l, v: num(l.velocity) }))
+    .filter((x): x is { l: Load; v: number } => x.v != null && x.v > 0).sort((a, b) => b.v - a.v);
 
   return (
     <>
-      <Stack.Screen options={{ title: isNew ? 'New Group' : (form.name || 'Group') }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content} keyboardShouldPersistTaps="handled">
+      <Stack.Screen options={{ title: group.name || 'Group', headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={startEdit} /> }} />
+      <Page>
+        {group.notes ? <Text style={[Type.body, st.notes]}>{group.notes}</Text> : null}
 
-        <Text style={commonStyles.label}>Group Name</Text>
-        <TextInput style={commonStyles.input} value={form.name || ''} onChangeText={v => setForm(p => ({ ...p, name: v }))}
-          placeholderTextColor={C.muted} placeholder="e.g. Match Loads, 25CM Development" />
-
-        <Text style={commonStyles.label}>Notes</Text>
-        <TextInput style={[commonStyles.input, styles.textarea]} value={form.notes || ''} onChangeText={v => setForm(p => ({ ...p, notes: v }))}
-          placeholderTextColor={C.muted} placeholder="Notes…" multiline numberOfLines={3} />
-
-        <View style={styles.header}>
-          <Text style={commonStyles.sectionTitle}>Loads in Group</Text>
-          <Text style={styles.count}>{selected.size} selected</Text>
-        </View>
-
-        <View style={styles.searchWrap}>
-          <Ionicons name="search-outline" size={16} color={C.muted} style={{ marginRight: 8 }} />
-          <TextInput style={styles.search} value={filter} onChangeText={setFilter}
-            placeholder="Search loads…" placeholderTextColor={C.muted} />
-        </View>
-
-        {filtered.length === 0 ? (
-          <Text style={styles.empty}>{loads.length ? 'No matching loads' : 'No loads yet'}</Text>
-        ) : filtered.map(l => {
-          const on = selected.has(l.id);
-          const sc = statusColor(l.status);
-          return (
-            <TouchableOpacity key={l.id} style={[styles.loadRow, on && styles.loadRowOn]} onPress={() => toggle(l.id)}>
-              <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? C.accent : C.muted} />
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.loadRifle}>{l.load_id ? `${l.load_id} · ` : ''}{l.rifle}</Text>
-                <Text style={styles.loadSub}>{l.bullet} {l.bullet_wt}gr · {l.powder} {l.charge}gr</Text>
-              </View>
-              <View style={[styles.badge, { borderColor: sc + '44', backgroundColor: sc + '22' }]}>
-                <Text style={[styles.badgeText, { color: sc }]}>{l.status}</Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-
-        <TouchableOpacity style={commonStyles.primaryBtn} onPress={save} disabled={saving}>
-          <Text style={commonStyles.primaryBtnText}>{saving ? 'Saving…' : 'Save Group'}</Text>
-        </TouchableOpacity>
-        {!isNew && (
-          <TouchableOpacity style={commonStyles.dangerBtn} onPress={del}>
-            <Text style={commonStyles.dangerBtnText}>Delete Group</Text>
-          </TouchableOpacity>
+        {members.length === 0 ? (
+          <EmptyState compact icon="folder-open-outline" title="No loads in this group yet"
+            body="Add the loads you want to compare side by side." action="Choose loads" onAction={startEdit} />
+        ) : (
+          <>
+            {byGroup.length >= 2 && (
+              <Section title="Group size" plain style={{ marginTop: 8 }} footer="In MOA, smallest first. Tap a bar to open the load.">
+                <BarList items={byGroup.map(({ l, moa }) => ({ key: l.id, label: label(l), value: moa, color: statusColor(l.status), onPress: () => go(`/load/${l.id}`) }))}
+                  format={v => `${v.toFixed(2)} MOA`} />
+              </Section>
+            )}
+            {bySd.length >= 2 && (
+              <Section title="Velocity SD" plain footer="Lower is better. Trust SDs from 20 or more shots.">
+                <BarList items={bySd.map(({ l, sd }) => ({ key: l.id, label: label(l), value: sd, color: statusColor(l.status), onPress: () => go(`/load/${l.id}`) }))}
+                  format={v => `${v.toFixed(1)} fps`} />
+              </Section>
+            )}
+            {byVel.length >= 2 && (
+              <Section title="Velocity" plain>
+                <BarList items={byVel.map(({ l, v }) => ({ key: l.id, label: label(l), value: v, color: statusColor(l.status), onPress: () => go(`/load/${l.id}`) }))}
+                  format={v => `${Math.round(v)} fps`} />
+              </Section>
+            )}
+            <Section title={`Loads (${members.length})`} action="Change" onAction={startEdit}>
+              {members.map(l => (
+                <LoadRow key={l.id} load={l} prefix={rifleOf(l, rifles)?.name ?? (l.rifle || undefined)} onPress={() => go(`/load/${l.id}`)} />
+              ))}
+            </Section>
+          </>
         )}
-      </ScrollView>
+      </Page>
     </>
   );
 }
 
-const styles = StyleSheet.create({
-  textarea:   { height: 80, textAlignVertical: 'top' },
-  header:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  count:      { color: C.accent, fontSize: 12, fontFamily: F.bold },
-  searchWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.surface, borderRadius: 8, borderWidth: 1, borderColor: C.border, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 10 },
-  search:     { fontFamily: F.regular, flex: 1, color: C.text, fontSize: 14 },
-  empty:      { fontFamily: F.regular, color: C.muted, fontSize: 14, textAlign: 'center', marginVertical: 20 },
-  loadRow:    { flexDirection: 'row', alignItems: 'center', backgroundColor: C.card, borderRadius: 8, borderWidth: 1, borderColor: C.border, padding: 12, marginBottom: 8 },
-  loadRowOn:  { borderColor: C.accent, backgroundColor: C.accent + '12' },
-  loadRifle:  { fontSize: 14, fontFamily: F.bold, color: C.text },
-  loadSub:    { fontFamily: F.regular, fontSize: 12, color: C.textSoft, marginTop: 2 },
-  badge:      { borderWidth: 1, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3 },
-  badgeText:  { fontSize: 10, fontFamily: F.bold },
+const st = StyleSheet.create({
+  notes:      { marginHorizontal: 4, marginTop: 4, marginBottom: 4, color: C.textSoft },
+  pick:       { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 11, minHeight: 60 },
+  pickMain:   { flex: 1, minWidth: 0, marginLeft: 12 },
+  pickId:     { fontFamily: F.numMedium, fontSize: 17, color: C.text, fontVariant: ['tabular-nums'] },
+  pickSub:    { fontFamily: F.regular, fontSize: 14, color: C.textSoft, marginTop: 2, lineHeight: 19 },
+  pickStatus: { fontFamily: F.medium, fontSize: 12, marginLeft: 10, textTransform: 'capitalize' },
+  none:       { fontFamily: F.regular, fontSize: 15, color: C.textSoft, textAlign: 'center', paddingVertical: 24 },
 });

@@ -2,12 +2,15 @@
 // current data; saving needs the "checked against the source" switch, which
 // turns off again whenever a number changes.
 import { useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, ActivityIndicator, Alert, Linking, StyleSheet } from 'react-native';
+import { View, Text, ActivityIndicator, Alert, Linking } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { db, PublishedLoad, Rifle, uid } from '../../lib/supabase';
 import { cachedList } from '../../lib/cache';
-import { C, F, Type, commonStyles } from '../../lib/theme';
+import { C, Type, commonStyles } from '../../lib/theme';
 import { Button, Chips, EmptyState, HeaderButton, InputItem, Item, NotesInput, Section, ToggleItem } from '../../components/Form';
+import { Page } from '../../components/Screen';
+import { toast } from '../../components/Toast';
+import { todayYmd } from '../../lib/dates';
 import { BulletLibrary, PowderInput } from '../../components/ReloadPickers';
 import { cartridgeOf, parseCartridge } from '../../lib/calibers';
 import { num } from '../../lib/ballisticProfile';
@@ -16,7 +19,7 @@ import { MIGRATION_LOAD_DATA, isMissingTable, lookupLinks } from '../../lib/load
 
 const SOURCE_CHIPS = ['Hodgdon', 'Hornady Handbook', 'Alliant', 'Vihtavuori', 'Sierra', 'Berger', 'Nosler', 'Western', 'Other'];
 const NUMBERS: (keyof PublishedLoad)[] = ['bullet_wt', 'start_gr', 'start_fps', 'max_gr', 'max_fps', 'coal', 'trim_to', 'barrel_in'];
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayYmd;
 
 const blank = (p: Record<string, string | undefined>): PublishedLoad => ({
   id: uid(), cartridge: p.cartridge ?? '', bullet: p.bullet ?? '', bullet_wt: p.bullet_wt ?? '', powder: p.powder ?? '',
@@ -93,6 +96,7 @@ export default function LoadDataEditor() {
       const { error } = await db.loadData.upsert(row);
       setSaving(false);
       if (error) { Alert.alert('Save failed', `${error.message}${isMissingTable(error.message) ? `\n\n${MIGRATION_LOAD_DATA}` : ''}`); return; }
+      toast('Load data saved');
       router.back();
     };
     // published starts are usually 85–95% of max; much lower is often a typo
@@ -110,31 +114,29 @@ export default function LoadDataEditor() {
     { text: 'Delete', style: 'destructive', onPress: async () => {
       const { error } = await db.loadData.delete(form.id);
       if (error) { Alert.alert('Delete failed', error.message); return; }
+      toast('Load data deleted', 'info');
       router.back();
     } },
   ]);
 
   return (
     <>
-      <Stack.Screen options={{ title: isNew ? 'Add load data' : 'Load data', headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} /> }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-        <Text style={commonStyles.sectionTitle}>Cartridge</Text>
-        {carts.length > 0 && <Chips items={carts.map(c => ({ key: c, label: c }))} selected={parseCartridge(form.cartridge)?.label ?? form.cartridge} onSelect={c => set('cartridge', c)} />}
-        <Section style={{ marginTop: 0 }}>
+      <Stack.Screen options={{ title: isNew ? 'Add published data' : 'Published data', headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} /> }} />
+      <Page footer={<Button label={saving ? 'Saving…' : isNew ? 'Add data' : 'Save changes'} onPress={save} loading={saving} style={{ marginTop: 0 }} />}>
+        <Section title="Cartridge"
+          header={carts.length > 0 ? <Chips items={carts.map(c => ({ key: c, label: c }))} selected={parseCartridge(form.cartridge)?.label ?? form.cartridge} onSelect={c => set('cartridge', c)} /> : undefined}>
           <InputItem label="Cartridge" value={form.cartridge} onChange={t('cartridge')} placeholder="6.5 Creedmoor" keyboard="default" autoCapitalize="words" />
         </Section>
 
-        <Text style={commonStyles.sectionTitle}>Bullet</Text>
-        <BulletLibrary caliber={form.cartridge} onPick={b => setForm(f => (f ? { ...f, bullet: `${b.mfr} ${b.model}`, bullet_wt: String(b.weight) } : f))} />
-        <Section style={{ marginTop: 0 }}>
+        <Section title="Bullet and powder">
+          <BulletLibrary caliber={form.cartridge} onPick={b => setForm(f => (f ? { ...f, bullet: `${b.mfr} ${b.model}`, bullet_wt: String(b.weight) } : f))} />
           <InputItem label="Bullet" value={form.bullet} onChange={t('bullet')} placeholder="Hornady ELD-M" keyboard="default" autoCapitalize="words" />
           <InputItem label="Weight" value={form.bullet_wt} onChange={t('bullet_wt')} unit="gr" />
+          <PowderInput value={form.powder} onChange={t('powder')} />
         </Section>
 
-        <View style={{ marginTop: 18 }}><PowderInput value={form.powder} onChange={t('powder')} /></View>
-
         {links.length > 0 && (
-          <Section title="Look it up" style={{ marginTop: 4 }}>
+          <Section title="Look it up" footer="Opens the maker's own data so you can copy the numbers from the source.">
             {links.map(l => <Item key={l.url} icon="open-outline" label={l.label} sub={l.sub} onPress={() => Linking.openURL(l.url)} />)}
           </Section>
         )}
@@ -155,34 +157,26 @@ export default function LoadDataEditor() {
           <InputItem label="Case" value={form.brass} onChange={t('brass')} keyboard="default" autoCapitalize="words" />
         </Section>
 
-        <Text style={commonStyles.sectionTitle}>Source</Text>
-        <Chips items={SOURCE_CHIPS.map(c => ({ key: c, label: c }))} selected={SOURCE_CHIPS.includes(form.source) ? form.source : form.source ? 'Other' : null}
-          onSelect={c => set('source', c === 'Other' ? '' : c)} />
-        <Section style={{ marginTop: 0 }}>
+        <Section title="Source"
+          header={<Chips items={SOURCE_CHIPS.map(c => ({ key: c, label: c }))} selected={SOURCE_CHIPS.includes(form.source) ? form.source : form.source ? 'Other' : null}
+            onSelect={c => set('source', c === 'Other' ? '' : c)} />}
+          footer={checked
+            ? `Checked ${shortDate(form.checked_on || today())}. Changing any number turns this off until you check again.`
+            : 'Compare every number with the maker’s current data before turning this on. It has to be on to save.'}>
           <InputItem label="Source" value={form.source} onChange={t('source')} placeholder="Hodgdon" keyboard="default" autoCapitalize="words" />
           <InputItem label="Edition, page" value={form.page} onChange={t('page')} placeholder="2026 manual, p. 212" keyboard="default" />
           <ToggleItem label="Checked against the source" value={checked} onChange={v => { setChecked(v); if (v) set('checked_on', today()); }} />
         </Section>
-        <Text style={st.footer}>
-          {checked
-            ? `Checked ${shortDate(form.checked_on || today())}. Changing any number turns this off until you check again.`
-            : 'Compare every number with the maker’s current data before turning this on.'}
-        </Text>
 
         <Section title="Notes">
           <NotesInput value={form.notes} onChange={t('notes')} placeholder="Anything the source notes (e.g. case used, lot)" />
         </Section>
 
-        <Button label={saving ? 'Saving…' : isNew ? 'Add data' : 'Save changes'} onPress={save} disabled={saving} />
-        {!isNew && <Button label="Delete" kind="danger" onPress={del} />}
-        <Text style={[Type.caption, { marginTop: 14, textAlign: 'center' }]}>
+        {!isNew && <Button label="Delete this data" kind="danger" onPress={del} />}
+        <Text style={[Type.caption, { marginTop: 16, marginHorizontal: 8, textAlign: 'center' }]}>
           Start at the starting charge and work up, watching for pressure signs. Your rifle may reach pressure before the published max.
         </Text>
-      </ScrollView>
+      </Page>
     </>
   );
 }
-
-const st = StyleSheet.create({
-  footer: { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 6, marginHorizontal: 4, lineHeight: 17 },
-});

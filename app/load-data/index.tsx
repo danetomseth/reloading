@@ -1,12 +1,13 @@
 // Published load data you've copied from the makers, by cartridge, plus the
 // combinations your loads use that don't have data yet.
 import { useCallback, useMemo, useState } from 'react';
-import { View, Text, ScrollView, ActivityIndicator, Linking, RefreshControl } from 'react-native';
+import { View, Text, ActivityIndicator, Linking } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { db, Load, PublishedLoad, Rifle } from '../../lib/supabase';
 import { cachedList } from '../../lib/cache';
 import { C, Type, commonStyles } from '../../lib/theme';
 import { EmptyState, HeaderButton, Item, Note, Section } from '../../components/Form';
+import { Page } from '../../components/Screen';
 import { rifleOf } from '../../lib/loadIds';
 import { MIGRATION_LOAD_DATA, SOURCES, bulletKey, cartKey, findPublished, isMissingTable, loadCartridge, powderKey } from '../../lib/loadData';
 import { parseCartridge } from '../../lib/calibers';
@@ -72,11 +73,10 @@ export default function LoadDataScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Load data', headerRight: () => <HeaderButton icon="add" onPress={() => add()} /> }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}
-        refreshControl={<RefreshControl refreshing={refresh} onRefresh={() => { setRefresh(true); fetch(); }} tintColor={C.accent} />}>
+      <Stack.Screen options={{ title: 'Published load data', headerRight: () => <HeaderButton icon="add" onPress={() => add()} /> }} />
+      <Page refreshing={refresh} onRefresh={() => { setRefresh(true); fetch(); }}>
         {missing && <Note tone="warn">{`Load data isn't set up in your database yet. ${MIGRATION_LOAD_DATA}`}</Note>}
-        <Text style={Type.sub}>
+        <Text style={[Type.sub, { marginHorizontal: 4, marginTop: 4 }]}>
           Start and max charges, velocities and COAL from the powder and bullet makers, entered from their current data. Your loads use them to show where a charge sits, plan ladders and warn when something is over max.
         </Text>
 
@@ -112,7 +112,7 @@ export default function LoadDataScreen() {
             <Item key={s.key} icon="open-outline" label={s.label} sub={s.sub} onPress={() => Linking.openURL(s.url)} />
           ))}
         </Section>
-      </ScrollView>
+      </Page>
     </>
   );
 }

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { C, F } from '../lib/theme';
+import { C, F, R, alpha } from '../lib/theme';
+import { toast } from './Toast';
 import { connectKestrel, isFresh, useKestrel } from '../lib/kestrel';
 import { QUANTITIES, Quantity } from '../lib/kestrelDecode';
 
@@ -18,8 +19,9 @@ export const kestrelText = (q: Quantity, v: number) => v.toFixed(QUANTITIES.find
 
 // On a conditions form: one tap connects to the remembered Kestrel if needed,
 // waits for a reading and fills it in. Nothing is filled without a tap.
-export function KestrelFill({ fields, onFill, label = 'Fill' }: {
+export function KestrelFill({ fields, onFill, label = 'Fill', flush }: {
   fields: Quantity[]; onFill: (v: Partial<Record<Quantity, number>>) => void; label?: string;
+  flush?: boolean;   // no space above: it sits right under a section title
 }) {
   const router = useRouter();
   const k = useKestrel();
@@ -41,7 +43,7 @@ export function KestrelFill({ fields, onFill, label = 'Fill' }: {
   // the reading the tap was waiting for
   useEffect(() => {
     if (!want) return;
-    if (fresh) { setWant(false); setHint(null); onFillRef.current(current()); return; }
+    if (fresh) { setWant(false); setHint(null); onFillRef.current(current()); toast('Filled from your Kestrel'); return; }
     if (k.status === 'connecting' || k.status === 'connected') { tried.current = true; return; }
     if (tried.current) { setWant(false); setHint(k.message ?? 'Couldn’t reach the Kestrel.'); }
   }, [want, fresh, k.status, k.updated]);
@@ -63,7 +65,7 @@ export function KestrelFill({ fields, onFill, label = 'Fill' }: {
 
   if (k.status === 'connecting' || (want && !fresh)) {
     return (
-      <View style={st.row}>
+      <View style={[st.row, flush && st.flush]}>
         <ActivityIndicator size="small" color={C.accent} />
         <Text style={st.text} numberOfLines={1}>{k.status === 'connecting' ? (k.message ?? 'Connecting to Kestrel…') : 'Reading the Kestrel…'}</Text>
         <TouchableOpacity onPress={() => setWant(false)} hitSlop={8}><Text style={st.quiet}>Cancel</Text></TouchableOpacity>
@@ -72,16 +74,16 @@ export function KestrelFill({ fields, onFill, label = 'Fill' }: {
   }
   if (fresh) {
     return (
-      <TouchableOpacity style={st.row} activeOpacity={0.7} onPress={() => onFill(current())}>
-        <Ionicons name="bluetooth" size={16} color={C.accent} />
-        <Text style={st.text} numberOfLines={1}>{have.map(q => fmtKestrel(q, k.values[q]!)).join(' · ')}</Text>
-        <Text style={st.action}>{label}</Text>
+      <TouchableOpacity style={[st.row, flush && st.flush]} activeOpacity={0.7} onPress={() => { onFill(current()); toast('Filled from your Kestrel'); }}>
+        <Ionicons name="bluetooth" size={18} color={C.accent} />
+        <Text style={st.text} numberOfLines={2}>{have.map(q => fmtKestrel(q, k.values[q]!)).join(' · ')}</Text>
+        <View style={st.pill}><Text style={st.action}>{label}</Text></View>
       </TouchableOpacity>
     );
   }
   if (k.status === 'connected' && !learned) {
     return (
-      <TouchableOpacity style={st.row} activeOpacity={0.7} onPress={() => router.push('/kestrel' as any)}>
+      <TouchableOpacity style={[st.row, flush && st.flush]} activeOpacity={0.7} onPress={() => router.push('/kestrel' as any)}>
         <Ionicons name="bluetooth" size={16} color={C.accent} />
         <Text style={st.text} numberOfLines={1}>Kestrel connected. Match its readings once to use them.</Text>
         <Ionicons name="chevron-forward" size={15} color={C.muted} />
@@ -90,11 +92,11 @@ export function KestrelFill({ fields, onFill, label = 'Fill' }: {
   }
   return (
     <View>
-      <TouchableOpacity style={st.row} activeOpacity={0.7} onPress={read}>
-        <Ionicons name="bluetooth-outline" size={16} color={C.accent} />
-        <Text style={st.text} numberOfLines={1}>{learned ? 'Read conditions from your Kestrel' : 'Set up your Kestrel'}</Text>
+      <TouchableOpacity style={[st.row, flush && st.flush]} activeOpacity={0.7} onPress={read}>
+        <Ionicons name="bluetooth-outline" size={18} color={C.accent} />
+        <Text style={st.text} numberOfLines={1}>{learned ? 'Read from your Kestrel' : 'Set up your Kestrel'}</Text>
         {learned
-          ? <Text style={st.action}>Read</Text>
+          ? <View style={st.pill}><Text style={st.action}>Read</Text></View>
           : <Ionicons name="chevron-forward" size={15} color={C.muted} />}
       </TouchableOpacity>
       {hint && (
@@ -107,9 +109,11 @@ export function KestrelFill({ fields, onFill, label = 'Fill' }: {
 }
 
 const st = StyleSheet.create({
-  row:    { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, marginTop: 10 },
+  row:    { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.lg, paddingHorizontal: 14, paddingVertical: 9, minHeight: 50, marginTop: 10 },
+  flush:  { marginTop: 0 },
   text:   { flex: 1, fontFamily: F.medium, fontSize: 15, color: C.text },
+  pill:   { backgroundColor: alpha(C.accent, 0.18), borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 },
   action: { fontFamily: F.semibold, fontSize: 15, color: C.accent },
   quiet:  { fontFamily: F.medium, fontSize: 15, color: C.muted },
-  hint:   { fontFamily: F.regular, fontSize: 13, color: C.textSoft, marginTop: 6, marginHorizontal: 4 },
+  hint:   { fontFamily: F.regular, fontSize: 13, color: C.textSoft, marginTop: 6, marginHorizontal: 4, lineHeight: 18 },
 });

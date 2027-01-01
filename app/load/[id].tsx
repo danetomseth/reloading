@@ -7,7 +7,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { db, Load, Rifle, Group, PublishedLoad, uid, parseLoadIds } from '../../lib/supabase';
 import { cachedList, cachedGet } from '../../lib/cache';
-import { C, Type, commonStyles, statusColor, F } from '../../lib/theme';
+import { C, Type, commonStyles, statusColor, F, HIT, R, alpha } from '../../lib/theme';
+import { tick } from '../../lib/feedback';
+import { todayYmd } from '../../lib/dates';
 import { PowderInput, BulletLibrary, ManualDataCard } from '../../components/ReloadPickers';
 import { findBullet, findCartridge, findRow, ladderPlan } from '../../lib/manualData';
 import { diameterLabel } from '../../lib/reloadData';
@@ -18,9 +20,12 @@ import { ChronoRow, chronoRows, num, readProfile, tempPoints } from '../../lib/b
 import { PlottedGroup, groupStats, inchesToMoa, pooledPrecision } from '../../lib/groups';
 import { tempSensitivity } from '../../lib/ballistics/truing';
 import {
-  Badge, Button, Chips, Disclosure, EmptyState, HeaderButton, InputItem, Item, NotesInput, Row, Section, Segment,
-  StatStrip, Table, ToggleItem,
+  Badge, Button, Disclosure, EmptyState, Fact, HeaderButton, InputItem, Item, Note, NotesInput, QuickActions, Row, Section,
+  Segment, StatStrip, Table, ToggleItem, WEB_SWITCH,
 } from '../../components/Form';
+import { DateBox, OptionSheet, PickerItem } from '../../components/Sheet';
+import { Page } from '../../components/Screen';
+import { toast } from '../../components/Toast';
 import { LineChart } from '../../components/Chart';
 import { PublishedCard } from '../../components/LoadDataCard';
 import { findPublished, ladderPlan as publishedLadderPlan, loadCartridge } from '../../lib/loadData';
@@ -38,7 +43,14 @@ const COAL_REFS: { key: keyof Load; label: string }[] = [
   { key: 'max_headspace_coal', label: 'OAL' },
 ];
 
-const today = () => new Date().toISOString().slice(0, 10);
+const STATUS_HELP: Record<Status, string> = {
+  testing: 'Still being worked up',
+  promising: 'Worth shooting again',
+  proven: 'A load you trust',
+  retired: 'Kept for the record, no longer loaded',
+};
+
+const today = todayYmd;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const signed = (v: number, d = 0) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}`;
 
@@ -93,7 +105,7 @@ function spreadTicks<P extends { x: number }>(pts: P[], label: (p: P) => string,
 }
 
 export default function LoadScreen() {
-  const params = useLocalSearchParams<{ id: string; rifle?: string; from?: string }>();
+  const params = useLocalSearchParams<{ id: string; rifle?: string; from?: string; edit?: string }>();
   const id = params.id;
   const isNew = id === 'new';
   const router = useRouter();
@@ -103,7 +115,7 @@ export default function LoadScreen() {
   const [groups,  setGroups]  = useState<Group[]>([]);
   const [published, setPublished] = useState<PublishedLoad[]>([]);
   const [draft,   setDraft]   = useState<{ load: Partial<Load>; groups: Set<string> } | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(() => params.edit === '1');   // "fix this load" links open the editor
   const [loading, setLoading] = useState(true);
   const drafted = useRef(false);
 
@@ -178,6 +190,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
   const router = useRouter();
   const go = (p: string) => router.push(p as any);
   const [importing, setImporting] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
 
   const rifle = rifleOf(load, rifles);
   const pubMatch = findPublished(load, rifle, published)[0];
@@ -230,6 +243,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
       const groups = (Array.isArray(raw.groups) ? (raw.groups as PlottedGroup[]) : []).filter(x => x.id !== g.id);
       const { error } = await db.loads.update(load.id, { ballistics: JSON.stringify({ ...raw, groups }) });
       if (error) { Alert.alert('Delete failed', error.message); return; }
+      toast('Group deleted', 'info');
       onChanged();
     } },
   ]);
@@ -245,21 +259,40 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
     });
     setImporting(false);
     if (error) { Alert.alert('Import failed', error.message); return; }
+    toast(added.length === 1 ? 'Chrono session imported' : `${added.length} chrono sessions imported`);
     onChanged();
   };
+
+  const setStatus = async (status: string) => {
+    if (status === (load.status || 'testing')) return;
+    const { error } = await db.loads.update(load.id, { status });
+    if (error) { Alert.alert('Could not update', error.message); return; }
+    toast(`Marked ${status}`);
+    onChanged();
+  };
+
+  const bulletLine = [load.bullet_wt ? `${load.bullet_wt} gr` : '', load.bullet].filter(Boolean).join(' ');
+  const powderLine = [load.charge ? `${load.charge} gr` : '', load.powder].filter(Boolean).join(' ');
 
   return (
     <>
       <Stack.Screen options={{ title: load.load_id || 'Load', headerLeft: undefined, headerRight: () => <HeaderButton label="Edit" onPress={onEdit} /> }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content}>
+      <Page>
         <View style={st.hero}>
-          <TouchableOpacity disabled={!rifle} onPress={() => rifle && go(`/rifle/${rifle.id}`)}>
-            <Text style={st.heroRifle}>{rifle?.name ?? (load.rifle || 'No rifle')}</Text>
-          </TouchableOpacity>
           <View style={st.heroRow}>
-            <Badge label={cap(load.status || 'testing')} color={statusColor(load.status)} />
+            <TouchableOpacity style={st.statusBtn} onPress={() => setStatusOpen(true)} activeOpacity={0.6} hitSlop={HIT}
+              accessibilityRole="button" accessibilityLabel={`Status: ${load.status || 'testing'}. Tap to change`}>
+              <Badge label={cap(load.status || 'testing')} color={statusColor(load.status)} />
+              <Ionicons name="chevron-down" size={14} color={C.textSoft} />
+            </TouchableOpacity>
             {load.date ? <Text style={Type.caption}>{longDate(load.date)}</Text> : null}
           </View>
+          <Text style={st.heroTitle}>{bulletLine || 'No bullet yet'}</Text>
+          {powderLine ? <Text style={st.heroSub}>{powderLine}</Text> : null}
+          <TouchableOpacity style={st.heroRifleRow} disabled={!rifle} onPress={() => rifle && go(`/rifle/${rifle.id}`)} activeOpacity={0.6}>
+            <Text style={st.heroRifle} numberOfLines={1}>{rifle?.name ?? (load.rifle || 'No rifle')}</Text>
+            {rifle ? <Ionicons name="chevron-forward" size={14} color={C.accent} /> : null}
+          </TouchableOpacity>
           {prev.length > 0 && <Text style={[Type.caption, { marginTop: 6 }]}>Previously {prev.join(', ')}</Text>}
         </View>
 
@@ -269,16 +302,25 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
             { label: 'SD', value: load.sd || '—' },
             { label: 'ES', value: load.es || '—' },
             moa != null
-              ? { label: 'Group', value: moa.toFixed(2), sub: `MOA · ${load.group_size}" @ ${load.distance}` }
+              ? { label: 'Group', value: moa.toFixed(2), sub: `MOA · ${load.group_size}" at ${load.distance} yd` }
               : { label: 'Group', value: load.group_size || '—', sub: load.group_size ? 'in' : undefined },
           ]} />
         ) : (
-          <View style={st.hint}><Text style={Type.sub}>No results yet. Import a Garmin CSV below, or add results in Edit.</Text></View>
+          <Note icon="speedometer-outline" action={importing ? undefined : 'Import a Garmin CSV'} onAction={importCs}>
+            No results yet. Import a chronograph file, or add results with Edit.
+          </Note>
         )}
+
+        <QuickActions actions={[
+          { icon: 'clipboard', label: 'Log session', onPress: () => go(`/session/new?load=${load.id}${rifle ? `&rifle=${rifle.id}` : ''}`) },
+          { icon: 'scan', label: 'Measure', onPress: () => go(`/measure/${load.id}`) },
+          { icon: 'locate', label: 'Plot', onPress: () => go(`/target/${load.id}`) },
+          { icon: 'analytics', label: 'Truing', onPress: () => go(`/truing/${load.id}`) },
+        ]} />
 
         {recipeRows.length > 0 && (
           <Section title="Recipe">
-            {recipeRows.map(([k, v]) => <Item key={k} label={k} value={v} />)}
+            {recipeRows.map(([k, v]) => <Fact key={k} label={k} value={v} />)}
           </Section>
         )}
 
@@ -286,7 +328,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
           <PublishedCard match={pubMatch} load={load} rifle={rifle} onEdit={() => go(`/load-data/${pubMatch.entry.id}`)} />
         ) : load.powder && load.bullet && load.bullet_wt ? (
           <Section>
-            <Item icon="book-outline" label="Add published data" sub={`Start and max for ${load.bullet_wt} gr ${load.bullet} with ${load.powder}`}
+            <Item icon="book-outline" tint={C.purple} label="Add published data" sub={`Start and max for ${load.bullet_wt} gr ${load.bullet} with ${load.powder}`}
               onPress={() => router.push({ pathname: '/load-data/[id]', params: { id: 'new', cartridge: loadCartridge(load, rifle), bullet: load.bullet, bullet_wt: load.bullet_wt, powder: load.powder } } as any)} />
           </Section>
         ) : null}
@@ -312,7 +354,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
 
         {ts && tPts.length >= 2 && (
           <Section title="Temperature sensitivity" plain
-            footer={`${signed(ts.fpsPerF, 2)} fps per °F across ${ts.spanF.toFixed(0)}°F of sessions. Save it in True ballistics so the solver adjusts for the day.`}>
+            footer={`${signed(ts.fpsPerF, 2)} fps per °F across ${ts.spanF.toFixed(0)}°F of sessions. Save it in Truing so the solver adjusts for the day.`}>
             <LineChart
               series={[{ points: tPts, color: C.orange, line: false }, { points: fit, color: C.orange + '99', dots: false }]}
               xFormat={v => `${Math.round(v)}°`}
@@ -330,7 +372,8 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
                 <Item key={g.id} chevron={false} onPress={() => groupMenu(g)}
                   label={`${shortDate(g.date)} · ${g.distanceYd} yd`}
                   sub={`${s.n} shots${s.n < g.shots.length ? ` (${g.shots.length - s.n} left out)` : ''} · ES ${inchesToMoa(s.es, g.distanceYd).toFixed(2)} MOA${g.note?.startsWith('Measured from photo') ? ' · from photo' : ''}`}
-                  value={`MR ${inchesToMoa(s.mr, g.distanceYd).toFixed(2)}`} />
+                  value={`MR ${inchesToMoa(s.mr, g.distanceYd).toFixed(2)}`}
+                  right={<Ionicons name="ellipsis-horizontal" size={18} color={C.muted} style={{ marginLeft: 8 }} />} />
               );
             })}
           </Section>
@@ -338,7 +381,7 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
 
         <Section title="Chrono sessions" actions={[{ label: importing ? 'Importing…' : 'Import CSV', onPress: importCs }]}>
           {cs.length === 0
-            ? <Item label="No chrono sessions yet" sub="Import a Garmin ShotView CSV, or add one in Edit." />
+            ? <Item label="No chrono sessions yet" sub="Import a Garmin ShotView CSV, or add one with Edit." />
             : [...cs].reverse().map(r => (
               <Item key={r.id} label={shortDate(r.date) || 'Session'}
                 sub={[r.n ? `${r.n} shots` : '', r.sd ? `SD ${r.sd}` : '', r.es ? `ES ${r.es}` : '', r.temp ? `${r.temp}°F` : ''].filter(Boolean).join(' · ') || undefined}
@@ -355,13 +398,20 @@ function LoadView({ load, rifles, groups, published, onEdit, onChanged }: {
         {load.notes ? <Section title="Notes" plain><Text style={Type.body}>{load.notes}</Text></Section> : null}
 
         <Section>
-          <Item icon="clipboard-outline" label="Log a range session" onPress={() => go(`/session/new?load=${load.id}${rifle ? `&rifle=${rifle.id}` : ''}`)} />
-          <Item icon="scan-outline" label="Measure a target photo" onPress={() => go(`/measure/${load.id}`)} />
-          <Item icon="locate-outline" label="Plot a group by hand" onPress={() => go(`/target/${load.id}`)} />
-          <Item icon="analytics-outline" label="True ballistics" onPress={() => go(`/truing/${load.id}`)} />
-          <Item icon="copy-outline" label="Duplicate as a new load" onPress={() => go(`/load/new?from=${load.id}`)} />
+          {rifle ? (
+            <Item icon="speedometer-outline" tint={C.green} label="Use at the range" sub="Opens the Range tab with this load"
+              onPress={() => router.navigate(`/range?rifle=${rifle.id}&load=${load.id}&t=${Date.now()}` as any)} />
+          ) : null}
+          <Item icon="calculator-outline" tint={C.blue} label="Open in the solver" onPress={() => go(`/solver?load=${load.id}${rifle ? `&rifle=${rifle.id}` : ''}`)} />
+          <Item icon="copy-outline" tint={C.accent} label="Duplicate as a new load" sub="Copies the recipe and case prep, not the results" onPress={() => go(`/load/new?from=${load.id}`)} />
         </Section>
-      </ScrollView>
+      </Page>
+
+      <OptionSheet visible={statusOpen} onClose={() => setStatusOpen(false)} title="Status"
+        subtitle="Where this load stands. Proven loads are offered first at the range."
+        options={STATUSES.map(s => ({ key: s, label: cap(s), dot: statusColor(s), sub: STATUS_HELP[s] }))}
+        selected={(STATUSES as readonly string[]).includes(load.status || '') ? load.status : 'testing'}
+        onSelect={setStatus} />
     </>
   );
 }
@@ -381,6 +431,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
   const [groupSel, setGroupSel] = useState<Set<string>>(initialGroups);
   const [saving,   setSaving]   = useState(false);
   const [plan,     setPlan]     = useState({ start: '', step: '0.3', count: '8' });
+  const page = useRef<ScrollView>(null);
 
   const f = (k: keyof Load, v: any) => setForm(p => ({ ...p, [k]: v }));
   const tf = (k: keyof Load) => (v: string) => f(k, v);
@@ -388,7 +439,7 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
   // fill the ladder from a start charge, step and count
   const fillLadder = () => {
     const s = num(plan.start), step = num(plan.step), n = Math.min(10, Math.max(2, Math.round(num(plan.count) ?? 0)));
-    if (s == null || !step) { Alert.alert('Ladder plan', 'Enter a starting charge and a step.'); return; }
+    if (s == null || !step) { toast('Enter a starting charge and a step', 'warn'); return; }
     const dec = Math.max(1, (plan.step.split('.')[1] || '').length);
     setLadder(Array.from({ length: n }, (_, i) => ({ id: uid(), charge: (s + i * step).toFixed(dec), velocity: '', group_size: '' })));
   };
@@ -495,7 +546,8 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
 
   const save = async () => {
     if (!rifle) {
-      Alert.alert('Pick a rifle', "Each load belongs to a rifle, and its ID is built from the rifle's code.");
+      toast('Pick a rifle first', 'warn');
+      page.current?.scrollTo({ y: 0, animated: true });
       return;
     }
     setSaving(true);
@@ -530,15 +582,16 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
     }
     setSaving(false);
     AsyncStorage.setItem(LAST_RIFLE_KEY, rifle.id).catch(() => {});
+    toast(isNew ? `Saved as ${payload.load_id}` : 'Changes saved');
     onSaved(payload.id!);
   };
 
-  const del = () => Alert.alert('Delete load', 'This deletes the load and its chrono data.', [
+  const del = () => Alert.alert('Delete this load?', 'The load, its chrono sessions and its plotted groups are removed for good.', [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: async () => { await db.loads.delete(form.id!); onDeleted(); } },
+    { text: 'Delete', style: 'destructive', onPress: async () => { await db.loads.delete(form.id!); toast('Load deleted', 'info'); onDeleted(); } },
   ]);
 
-  const moreFilled = !!(form.trim_len || form.neck_tension || form.bullet_bc || CASE_PREP.some(([k]) => !!form[k]));
+  const moreFilled = !!(form.trim_len || form.neck_tension || CASE_PREP.some(([k]) => !!form[k]));
   const resultsFilled = !!(form.velocity || form.sd || form.es || form.group_size || form.distance);
 
   return (
@@ -548,44 +601,59 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
         headerLeft: isNew ? undefined : () => <HeaderButton label="Cancel" onPress={onCancel} />,
         headerRight: () => <HeaderButton label="Save" disabled={saving} onPress={save} />,
       }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <Page ref={page} footer={
+        <Button label={isNew ? 'Save load' : 'Save changes'} onPress={save} loading={saving} style={{ marginTop: 0 }} />
+      }>
         <View style={st.idBox}>
-          <Text style={[st.idText, !form.load_id && { color: C.muted }]}>{form.load_id || 'Pick a rifle'}</Text>
-          <Text style={Type.caption}>{prevIds.length ? `Previously ${prevIds.join(', ')}` : isNew ? 'Next ID for this rifle' : 'Load ID'}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={[st.idText, !form.load_id && { color: C.muted }]}>{form.load_id || 'Pick a rifle'}</Text>
+            <Text style={Type.caption}>{prevIds.length ? `Previously ${prevIds.join(', ')}` : isNew ? 'The next ID for this rifle' : 'Load ID'}</Text>
+          </View>
+          <Ionicons name="pricetag-outline" size={22} color={C.muted} />
         </View>
 
-        <Text style={commonStyles.sectionTitle}>Rifle</Text>
-        {rifles.length === 0
-          ? <Section style={{ marginTop: 0 }}><Item icon="add" tone="accent" label="Add a rifle first" onPress={onCancel} /></Section>
-          : <Chips items={rifles.map(r => ({ key: r.id, label: `${r.name}  ${codes[r.id]}` }))} selected={rifle?.id ?? null} onSelect={pickRifle} />}
+        {rifles.length === 0 ? (
+          <Note action="Add a rifle" onAction={() => router.push('/rifle/new' as any)}>
+            Each load belongs to a rifle. Add the rifle first, then come back.
+          </Note>
+        ) : (
+          <Section style={{ marginTop: 12 }}>
+            <PickerItem label="Rifle" title="Rifle" value={rifle?.name ?? ''} placeholder="Choose"
+              options={rifles.map(r => ({ key: r.id, label: r.name, sub: r.caliber || undefined, right: codes[r.id] }))}
+              selected={rifle?.id ?? null} onSelect={pickRifle} />
+          </Section>
+        )}
 
-        <Segment
-          options={STATUSES.map(s => ({ value: s, label: cap(s) }))}
-          value={(STATUSES as readonly string[]).includes(form.status || '') ? (form.status as Status) : 'testing'}
-          onChange={v => f('status', v)}
-        />
+        <Section title="Status" style={{ marginTop: 18 }} header={
+          <Segment
+            style={{ marginBottom: 0 }}
+            options={STATUSES.map(s => ({ value: s, label: cap(s) }))}
+            value={(STATUSES as readonly string[]).includes(form.status || '') ? (form.status as Status) : 'testing'}
+            onChange={v => f('status', v)}
+          />
+        } />
 
-        <Text style={commonStyles.sectionTitle}>Bullet</Text>
-        <BulletLibrary
-          caliber={form.caliber}
-          onPick={b => setForm(prev => ({
-            ...prev,
-            bullet: `${b.mfr} ${b.model}`,
-            bullet_wt: String(b.weight),
-            bullet_bc: b.bcG1 != null ? String(b.bcG1) : prev.bullet_bc,
-            caliber: prev.caliber || diameterLabel(b.diameter),
-            overall_coal: b.col != null ? String(b.col) : prev.overall_coal,
-          }))}
-        />
-        <Section style={{ marginTop: 0 }}>
+        <Section title="Bullet" footer="BC is the G1 number from the bullet box. The solver and the Range screen use it.">
+          <BulletLibrary
+            caliber={form.caliber}
+            onPick={b => setForm(prev => ({
+              ...prev,
+              bullet: `${b.mfr} ${b.model}`,
+              bullet_wt: String(b.weight),
+              bullet_bc: b.bcG1 != null ? String(b.bcG1) : prev.bullet_bc,
+              caliber: prev.caliber || diameterLabel(b.diameter),
+              overall_coal: b.col != null ? String(b.col) : prev.overall_coal,
+            }))}
+          />
           <InputItem label="Bullet" value={form.bullet || ''} onChange={tf('bullet')} placeholder="Berger LRHT" keyboard="default" autoCapitalize="words" />
           <InputItem label="Weight" value={form.bullet_wt || ''} onChange={tf('bullet_wt')} unit="gr" />
+          <InputItem label="BC (G1)" value={form.bullet_bc || ''} onChange={tf('bullet_bc')} placeholder="0.000" />
         </Section>
 
         {rec && (rec.suggestions.length > 0 || rec.notes.length > 0) && (
           <View style={st.recCard}>
             <View style={st.recHead}>
-              <Ionicons name="bulb-outline" size={16} color={C.orange} />
+              <Ionicons name="bulb-outline" size={18} color={C.accent} />
               <Text style={st.recTitle}>{rec.title}</Text>
             </View>
             {rec.detail ? <Text style={st.recDetail}>{rec.detail}</Text> : null}
@@ -593,91 +661,89 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
               <View key={String(s.field)} style={st.recRow}>
                 <Text style={st.recLabel}>{s.label}</Text>
                 <Text style={st.recValue}>{s.value}{s.current ? <Text style={st.recWas}>{`  now ${s.current}`}</Text> : null}</Text>
-                <TouchableOpacity onPress={() => applySuggestions([s])} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <TouchableOpacity onPress={() => { tick(); applySuggestions([s]); }} hitSlop={HIT} style={st.recUseBtn}>
                   <Text style={st.recUse}>Use</Text>
                 </TouchableOpacity>
               </View>
             ))}
             {rec.notes.map(n => <Text key={n} style={st.recNote}>{n}</Text>)}
             {rec.suggestions.length > 1 && (
-              <TouchableOpacity style={st.recAll} onPress={() => applySuggestions(rec.suggestions)}>
+              <TouchableOpacity style={st.recAll} onPress={() => { tick(); applySuggestions(rec.suggestions); }}>
                 <Text style={st.recAllText}>Use all {rec.suggestions.length}</Text>
               </TouchableOpacity>
             )}
           </View>
         )}
 
-        <View style={{ marginTop: 18 }}>
+        <Section title="Powder and case">
           <PowderInput value={form.powder || ''} onChange={tf('powder')} />
-        </View>
+          <InputItem label="Charge" value={form.charge || ''} onChange={tf('charge')} unit="gr" />
+          <InputItem label="Primer" value={form.primer || ''} onChange={tf('primer')} keyboard="default" autoCapitalize="words" />
+          <InputItem label="Brass" value={form.brass || ''} onChange={tf('brass')} keyboard="default" autoCapitalize="words" />
+          <InputItem label="Times fired" value={form.brass_fires || ''} onChange={tf('brass_fires')} keyboard="number-pad" />
+        </Section>
         {manual && (
           <ManualDataCard
             cartridge={manual.c} bullet={manual.b} row={manual.row} charge={form.charge}
             onPowder={tf('powder')} onCharge={tf('charge')} onCaseData={fillCaseData} onLadder={planManualLadder}
           />
         )}
-        <Section style={{ marginTop: 0 }}>
-          <InputItem label="Charge" value={form.charge || ''} onChange={tf('charge')} unit="gr" />
-          <InputItem label="Primer" value={form.primer || ''} onChange={tf('primer')} keyboard="default" autoCapitalize="words" />
-          <InputItem label="Brass" value={form.brass || ''} onChange={tf('brass')} keyboard="default" autoCapitalize="words" />
-          <InputItem label="Times fired" value={form.brass_fires || ''} onChange={tf('brass_fires')} keyboard="number-pad" />
-        </Section>
         {pub ? (
           <PublishedCard match={pub} load={{ ...form, ladder: ladderOn ? JSON.stringify(ladder) : '' }} rifle={rifle}
             actions={pubActions} onEdit={() => router.push(`/load-data/${pub.entry.id}` as any)} />
         ) : !manual?.row && form.powder && form.bullet && form.bullet_wt ? (
-          <Section style={{ marginTop: 0 }}>
-            <Item icon="book-outline" label="Add published data" sub="Start and max from the maker, for range checks and a ladder plan"
+          <Section style={{ marginTop: 12 }}>
+            <Item icon="book-outline" tint={C.purple} label="Add published data" sub="Start and max from the maker, for range checks and a ladder plan"
               onPress={() => router.push({ pathname: '/load-data/[id]', params: { id: 'new', cartridge: loadCartridge(form, rifle), bullet: form.bullet || '', bullet_wt: form.bullet_wt || '', powder: form.powder || '' } } as any)} />
           </Section>
         ) : null}
 
-        <Text style={commonStyles.sectionTitle}>Seating</Text>
-        <View style={st.coalRow}>
-          {COAL_REFS.map(r => {
-            const on = coalChecked(r.key);
-            return (
-              <TouchableOpacity key={r.key} style={[st.coalChip, on && st.coalChipOn]} onPress={() => toggleCoal(r.key)}>
-                <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={on ? C.accent : C.muted} />
-                <Text style={[st.coalText, on && { color: C.accent }]}>{r.label.replace(' COAL', '')}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        <Section style={{ marginTop: 0 }}>
+        <Section title="Seating" header={
+          <View style={st.coalRow}>
+            {COAL_REFS.map(r => {
+              const on = coalChecked(r.key);
+              return (
+                <TouchableOpacity key={r.key} style={[st.coalChip, on && st.coalChipOn]} activeOpacity={0.7}
+                  onPress={() => { tick(); toggleCoal(r.key); }} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                  <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={18} color={on ? C.accent : C.muted} />
+                  <Text style={[st.coalText, on && { color: C.accent }]}>{r.label.replace(' COAL', '')}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        } footer="Tick the length references you measure: SAC comparator, Hornady comparator, or overall length.">
           {COAL_REFS.filter(r => coalChecked(r.key)).map(r => (
             <InputItem key={r.key} label={r.label} value={String(form[r.key] || '')} onChange={v => f(r.key, v)} unit="in" />
           ))}
           <InputItem label="Headspace COAL" value={form.headspace_coal || ''} onChange={tf('headspace_coal')} unit="in" />
         </Section>
 
-        <Disclosure title="More details" initiallyOpen={moreFilled} summary={[form.caliber, form.trim_len && `trim ${form.trim_len}`].filter(Boolean).join(', ')}>
+        <Disclosure title="Case prep and details" initiallyOpen={moreFilled} summary={[form.caliber, form.trim_len && `trim ${form.trim_len}`].filter(Boolean).join(', ')}>
           <InputItem label="Caliber" value={form.caliber || ''} onChange={tf('caliber')} keyboard="default" />
-          <InputItem label="BC (G1)" value={form.bullet_bc || ''} onChange={tf('bullet_bc')} />
           <InputItem label="Trim length" value={form.trim_len || ''} onChange={tf('trim_len')} unit="in" />
           <InputItem label="Neck tension" value={form.neck_tension || ''} onChange={tf('neck_tension')} keyboard="default" />
           {CASE_PREP.map(([k, label]) => <ToggleItem key={k} label={label} value={!!form[k]} onChange={v => f(k, v ? 1 : 0)} />)}
         </Disclosure>
 
         {groups.length > 0 && (
-          <>
-            <Text style={commonStyles.sectionTitle}>Groups</Text>
-            <View style={st.coalRow}>
+          <Section title="Groups" footer="Groups collect loads you want to compare side by side." header={
+            <View style={[st.coalRow, { marginBottom: 0 }]}>
               {groups.map(g => {
                 const on = groupSel.has(g.id);
                 return (
-                  <TouchableOpacity key={g.id} style={[st.coalChip, on && st.coalChipOn]} onPress={() => toggleGroup(g.id)}>
-                    <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={on ? C.accent : C.muted} />
+                  <TouchableOpacity key={g.id} style={[st.coalChip, on && st.coalChipOn]} activeOpacity={0.7}
+                    onPress={() => { tick(); toggleGroup(g.id); }} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                    <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={18} color={on ? C.accent : C.muted} />
                     <Text style={[st.coalText, on && { color: C.accent }]}>{g.name || 'Untitled'}</Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
-          </>
+          } />
         )}
 
         <Disclosure title="Results" initiallyOpen={resultsFilled}
-          summary={[form.velocity && `${form.velocity} fps`, form.sd && `SD ${form.sd}`].filter(Boolean).join(', ')}>
+          summary={[form.velocity && `${form.velocity} fps`, form.sd && `SD ${form.sd}`].filter(Boolean).join(', ') || 'Velocity, SD, group'}>
           <InputItem label="Velocity" value={form.velocity || ''} onChange={tf('velocity')} unit="fps" />
           <InputItem label="SD" value={form.sd || ''} onChange={tf('sd')} unit="fps" />
           <InputItem label="ES" value={form.es || ''} onChange={tf('es')} unit="fps" />
@@ -685,10 +751,10 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
           <InputItem label="Distance" value={form.distance || ''} onChange={tf('distance')} unit="yd" keyboard="number-pad" />
         </Disclosure>
 
-        <Disclosure title="Ladder test" initiallyOpen={ladderOn} plain summary={ladderOn ? `${ladder.length} charges` : 'off'}>
+        <Disclosure title="Ladder test" initiallyOpen={ladderOn} plain summary={ladderOn ? `${ladder.length} charges` : 'Off'}>
           <View style={st.switchRow}>
             <Text style={Type.body}>Record a ladder</Text>
-            <Switch value={ladderOn} onValueChange={toggleLadder} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} />
+            <Switch value={ladderOn} onValueChange={toggleLadder} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} {...WEB_SWITCH} />
           </View>
           {ladderOn && (
             <>
@@ -696,28 +762,29 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
                 <Mini label="Start gr" value={plan.start} onChange={v => setPlan(p => ({ ...p, start: v }))} />
                 <Mini label="Step gr" value={plan.step} onChange={v => setPlan(p => ({ ...p, step: v }))} />
                 <Mini label="Charges" value={plan.count} onChange={v => setPlan(p => ({ ...p, count: v }))} />
-                <TouchableOpacity style={[st.smallBtn, { marginTop: 0 }]} onPress={fillLadder}><Text style={st.smallBtnText}>Fill</Text></TouchableOpacity>
+                <TouchableOpacity style={[st.smallBtn, { marginTop: 0 }]} onPress={() => { tick(); fillLadder(); }}><Text style={st.smallBtnText}>Fill</Text></TouchableOpacity>
               </View>
               <View style={st.ladderHead}>
                 <Text style={[st.ladderH, { width: 22 }]}>#</Text>
                 <Text style={[st.ladderH, { flex: 1 }]}>Charge gr</Text>
                 <Text style={[st.ladderH, { flex: 1 }]}>Velocity</Text>
                 <Text style={[st.ladderH, { flex: 1 }]}>Group in</Text>
-                <View style={{ width: 22 }} />
+                <View style={{ width: 28 }} />
               </View>
               {ladder.map((s, i) => (
                 <View key={s.id} style={st.ladderRow}>
                   <Text style={st.stepNum}>{i + 1}</Text>
-                  <TextInput style={st.cell} value={s.charge} onChangeText={v => updStep(s.id, 'charge', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" />
-                  <TextInput style={st.cell} value={s.velocity} onChangeText={v => updStep(s.id, 'velocity', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="number-pad" />
-                  <TextInput style={st.cell} value={s.group_size} onChangeText={v => updStep(s.id, 'group_size', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" />
-                  <TouchableOpacity style={{ width: 22, alignItems: 'center' }} onPress={() => delStep(s.id)}>
-                    <Ionicons name="close" size={16} color={C.muted} />
+                  <TextInput style={st.cell} value={s.charge} onChangeText={v => updStep(s.id, 'charge', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" returnKeyType="done" />
+                  <TextInput style={st.cell} value={s.velocity} onChangeText={v => updStep(s.id, 'velocity', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="number-pad" returnKeyType="done" />
+                  <TextInput style={st.cell} value={s.group_size} onChangeText={v => updStep(s.id, 'group_size', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" returnKeyType="done" />
+                  <TouchableOpacity style={{ width: 28, alignItems: 'center' }} onPress={() => delStep(s.id)} hitSlop={HIT}
+                    accessibilityRole="button" accessibilityLabel={`Remove charge ${i + 1}`}>
+                    <Ionicons name="close-circle" size={20} color={C.muted} />
                   </TouchableOpacity>
                 </View>
               ))}
               {ladder.length < 10 && (
-                <TouchableOpacity style={st.smallBtn} onPress={addStep}>
+                <TouchableOpacity style={st.smallBtn} onPress={() => { tick(); addStep(); }}>
                   <Text style={st.smallBtnText}>Add charge ({ladder.length}/10)</Text>
                 </TouchableOpacity>
               )}
@@ -725,18 +792,20 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
           )}
         </Disclosure>
 
-        <Disclosure title={`Chrono sessions${cs.length ? ` (${cs.length})` : ''}`} initiallyOpen={cs.length > 0} plain>
+        <Disclosure title={`Chrono sessions${cs.length ? ` (${cs.length})` : ''}`} initiallyOpen={cs.length > 0} plain summary={cs.length ? undefined : 'Import or add'}>
           <View style={st.csBtns}>
             <TouchableOpacity style={st.smallBtn} onPress={importCs}><Text style={st.smallBtnText}>Import CSV</Text></TouchableOpacity>
-            <TouchableOpacity style={st.smallBtn} onPress={addCs}><Text style={st.smallBtnText}>Add session</Text></TouchableOpacity>
+            <TouchableOpacity style={st.smallBtn} onPress={() => { tick(); addCs(); }}><Text style={st.smallBtnText}>Add session</Text></TouchableOpacity>
           </View>
           {cs.map((s, i) => (
             <View key={s.id} style={st.csCard}>
               <View style={st.csHead}>
                 <Text style={st.csTitle}>Session {i + 1}</Text>
-                <TouchableOpacity onPress={() => delCs(s.id)}><Text style={st.csRemove}>Remove</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => delCs(s.id)} hitSlop={HIT} accessibilityRole="button" accessibilityLabel={`Remove session ${i + 1}`}>
+                  <Ionicons name="close-circle" size={22} color={C.muted} />
+                </TouchableOpacity>
               </View>
-              <Row><Mini label="Date" value={s.date} onChange={v => updCs(s.id, 'date', v)} keyboard="numbers-and-punctuation" /><Mini label="Temp °F" value={s.temp} onChange={v => updCs(s.id, 'temp', v)} /></Row>
+              <Row><DateBox label="Date" value={s.date} onChange={v => updCs(s.id, 'date', v)} fill={C.bg} /><Mini label="Temp °F" value={s.temp} onChange={v => updCs(s.id, 'temp', v)} keyboard="numbers-and-punctuation" /></Row>
               <Row><Mini label="Velocity" value={s.velocity} onChange={v => updCs(s.id, 'velocity', v)} /><Mini label="SD" value={s.sd} onChange={v => updCs(s.id, 'sd', v)} /></Row>
               <Row><Mini label="ES" value={s.es} onChange={v => updCs(s.id, 'es', v)} /><Mini label="Shots" value={s.n || ''} onChange={v => updCs(s.id, 'n', v)} /></Row>
               <Row><Mini label="Distance yd" value={s.distance} onChange={v => updCs(s.id, 'distance', v)} /><Mini label="Group in" value={s.group_size} onChange={v => updCs(s.id, 'group_size', v)} /></Row>
@@ -745,12 +814,11 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
         </Disclosure>
 
         <Section title="Notes">
-          <NotesInput value={form.notes || ''} onChange={tf('notes')} />
+          <NotesInput value={form.notes || ''} onChange={tf('notes')} placeholder="Pressure signs, seating depth tests, what to try next" />
         </Section>
 
-        <Button label={saving ? 'Saving…' : isNew ? 'Save load' : 'Save changes'} onPress={save} disabled={saving} />
-        {!isNew && <Button label="Delete load" kind="danger" onPress={del} />}
-      </ScrollView>
+        {!isNew && <Button label="Delete load" kind="danger" onPress={del} style={{ marginTop: 28 }} />}
+      </Page>
     </>
   );
 }
@@ -761,48 +829,52 @@ function Mini({ label, value, onChange, keyboard = 'decimal-pad' }: {
   return (
     <View style={{ flex: 1 }}>
       <Text style={st.miniLabel}>{label}</Text>
-      <TextInput style={st.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted} keyboardType={keyboard} />
+      <TextInput style={st.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted}
+        keyboardType={keyboard} returnKeyType="done" selectTextOnFocus />
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  hero:        { marginBottom: 14 },
-  heroRifle:   { color: C.accent, fontSize: 15, fontFamily: F.bold },
-  heroRow:     { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
-  hint:        { backgroundColor: C.card, borderRadius: 14, padding: 14 },
-  idBox:       { backgroundColor: C.card, borderRadius: 14, padding: 16 },
-  idText: { fontFamily: F.numBold, color: C.text, fontSize: 32, letterSpacing: 0.6, marginBottom: 2, fontVariant: ['tabular-nums'] },
-  recCard:     { backgroundColor: C.orange + '12', borderRadius: 14, padding: 14, marginTop: 14 },
-  recHead:     { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  recTitle:    { color: C.text, fontSize: 15, fontFamily: F.bold, flex: 1 },
-  recDetail:   { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 3, marginBottom: 6 },
-  recRow:      { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
-  recLabel:    { fontFamily: F.regular, color: C.textSoft, fontSize: 13, width: 112 },
-  recValue:    { color: C.text, fontSize: 15, fontFamily: F.semibold, flex: 1 },
-  recWas:      { color: C.muted, fontSize: 12, fontFamily: F.regular },
-  recUse:      { color: C.orange, fontFamily: F.bold, fontSize: 14 },
-  recNote:     { fontFamily: F.regular, color: C.textSoft, fontSize: 13, marginTop: 6 },
-  recAll:      { marginTop: 10, alignItems: 'center', paddingVertical: 10, borderRadius: 10, backgroundColor: C.orange + '22' },
-  recAllText:  { color: C.orange, fontFamily: F.bold, fontSize: 14 },
+  hero:        { backgroundColor: C.card, borderRadius: R.lg, padding: 16, marginBottom: 12 },
+  heroRow:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  statusBtn:   { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  heroTitle:   { fontFamily: F.bold, fontSize: 22, color: C.text, marginTop: 12, lineHeight: 27 },
+  heroSub:     { fontFamily: F.numMedium, fontSize: 17, color: C.textSoft, marginTop: 2 },
+  heroRifleRow:{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 10, alignSelf: 'flex-start' },
+  heroRifle:   { color: C.accent, fontSize: 15, fontFamily: F.semibold },
+  idBox:       { backgroundColor: C.card, borderRadius: R.lg, padding: 16, flexDirection: 'row', alignItems: 'center' },
+  idText:      { fontFamily: F.numBold, color: C.text, fontSize: 32, letterSpacing: 0.6, marginBottom: 2, fontVariant: ['tabular-nums'] },
+  recCard:     { backgroundColor: alpha(C.accent, 0.12), borderRadius: R.lg, padding: 14, marginTop: 14 },
+  recHead:     { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  recTitle:    { color: C.text, fontSize: 16, fontFamily: F.bold, flex: 1 },
+  recDetail:   { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 3, marginBottom: 6, lineHeight: 19 },
+  recRow:      { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
+  recLabel:    { fontFamily: F.regular, color: C.textSoft, fontSize: 14, width: 112 },
+  recValue:    { color: C.text, fontSize: 16, fontFamily: F.semibold, flex: 1 },
+  recWas:      { color: C.muted, fontSize: 13, fontFamily: F.regular },
+  recUseBtn:   { backgroundColor: alpha(C.accent, 0.2), borderRadius: 16, paddingHorizontal: 16, paddingVertical: 7 },
+  recUse:      { color: C.accent, fontFamily: F.bold, fontSize: 15 },
+  recNote:     { fontFamily: F.regular, color: C.textSoft, fontSize: 14, marginTop: 6, lineHeight: 19 },
+  recAll:      { marginTop: 10, alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: R.md, backgroundColor: alpha(C.accent, 0.2) },
+  recAllText:  { color: C.accent, fontFamily: F.bold, fontSize: 15 },
   coalRow:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  coalChip:    { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, backgroundColor: C.surface },
-  coalChipOn:  { backgroundColor: C.accent + '22' },
-  coalText:    { color: C.textSoft, fontSize: 14, fontFamily: F.semibold },
+  coalChip:    { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 20, backgroundColor: C.surface, minHeight: 38 },
+  coalChipOn:  { backgroundColor: alpha(C.accent, 0.18) },
+  coalText:    { color: C.textSoft, fontSize: 15, fontFamily: F.semibold },
   switchRow:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   planRow:     { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 10 },
   ladderHead:  { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6, marginTop: 4 },
   ladderH:     { color: C.textSoft, fontSize: 12, fontFamily: F.semibold, textAlign: 'center' },
   ladderRow:   { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-  stepNum:     { width: 22, textAlign: 'center', color: C.accent, fontFamily: F.bold, fontSize: 13 },
-  cell:        { fontFamily: F.regular, flex: 1, backgroundColor: C.surface, borderRadius: 8, color: C.text, fontSize: 15, paddingVertical: 9, paddingHorizontal: 6, textAlign: 'center', fontVariant: ['tabular-nums'] },
-  smallBtn:    { alignSelf: 'flex-start', backgroundColor: C.accent + '22', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9, marginTop: 4 },
-  smallBtnText:{ color: C.accent, fontFamily: F.bold, fontSize: 14 },
+  stepNum:     { width: 22, textAlign: 'center', color: C.accent, fontFamily: F.bold, fontSize: 14 },
+  cell:        { fontFamily: F.numMedium, flex: 1, backgroundColor: C.surface, borderRadius: R.sm, color: C.text, fontSize: 16, paddingVertical: 10, paddingHorizontal: 6, minHeight: 42, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  smallBtn:    { alignSelf: 'flex-start', backgroundColor: alpha(C.accent, 0.16), borderRadius: R.md, paddingHorizontal: 14, paddingVertical: 10, minHeight: 40, justifyContent: 'center', marginTop: 4 },
+  smallBtnText:{ color: C.accent, fontFamily: F.semibold, fontSize: 15 },
   csBtns:      { flexDirection: 'row', gap: 10, marginBottom: 6 },
-  csCard:      { backgroundColor: C.surface, borderRadius: 12, padding: 12, marginTop: 10 },
-  csHead:      { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  csTitle:     { color: C.text, fontSize: 14, fontFamily: F.bold },
-  csRemove:    { color: C.red, fontSize: 13, fontFamily: F.semibold },
-  miniLabel:   { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginBottom: 4, marginTop: 4 },
-  miniInput:   { fontFamily: F.regular, backgroundColor: C.bg, borderRadius: 8, color: C.text, fontSize: 15, paddingVertical: 8, paddingHorizontal: 10, fontVariant: ['tabular-nums'] },
+  csCard:      { backgroundColor: C.surface, borderRadius: R.md, padding: 12, marginTop: 10 },
+  csHead:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  csTitle:     { color: C.text, fontSize: 16, fontFamily: F.bold },
+  miniLabel:   { fontFamily: F.regular, color: C.textSoft, fontSize: 12, marginBottom: 4, marginTop: 6 },
+  miniInput:   { fontFamily: F.numMedium, backgroundColor: C.bg, borderRadius: R.sm, color: C.text, fontSize: 17, paddingVertical: 9, paddingHorizontal: 10, minHeight: 42, fontVariant: ['tabular-nums'] },
 });

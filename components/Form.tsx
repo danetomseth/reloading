@@ -1,15 +1,16 @@
 // Shared UI kit. Grouped sections with rows (label left, value or input
-// right), disclosures for optional detail, stats, and the form helpers the
-// ballistics and truing screens use.
-import { Children, Fragment, ReactNode, isValidElement, useEffect, useState } from 'react';
+// right), disclosures for optional detail, stats, buttons, and the form
+// helpers every screen uses. Pickers that open a sheet live in Sheet.tsx.
+import { Children, Fragment, ReactNode, isValidElement, useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, KeyboardTypeOptions, Switch, StyleProp, ViewStyle,
+  ActivityIndicator, LayoutAnimation, Platform, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { C, commonStyles, F } from '../lib/theme';
+import { C, commonStyles, F, HIT, R, alpha } from '../lib/theme';
+import { tick } from '../lib/feedback';
 
 export type IconName = React.ComponentProps<typeof Ionicons>['name'];
-const HIT = { top: 10, bottom: 10, left: 10, right: 10 };
 
 export function useDebounced<V>(value: V, ms = 300): V {
   const [v, setV] = useState(value);
@@ -29,18 +30,24 @@ function withSeparators(children: ReactNode) {
   ));
 }
 
+// number pads have no return key: this gives them a Done bar on iOS
+const NUMERIC: KeyboardTypeOptions[] = ['decimal-pad', 'number-pad', 'numeric', 'phone-pad', 'numbers-and-punctuation'];
+const isNumeric = (k?: KeyboardTypeOptions) => !!k && NUMERIC.includes(k);
+
 type Action = { label: string; onPress: () => void };
 
-export function Section({ title, action, onAction, actions, footer, children, plain, style }: {
+export function Section({ title, action, onAction, actions, footer, children, plain, style, large, header }: {
   title?: string; action?: string; onAction?: () => void; actions?: Action[];
   footer?: string; children?: ReactNode; plain?: boolean; style?: StyleProp<ViewStyle>;
+  large?: boolean;      // a page heading ("Recent sessions") rather than a form label
+  header?: ReactNode;   // sits between the title and the card
 }) {
   const acts = actions ?? (action && onAction ? [{ label: action, onPress: onAction }] : []);
   return (
-    <View style={[s.section, style]}>
+    <View style={[large ? s.sectionLarge : s.section, style]}>
       {(title || acts.length > 0) ? (
         <View style={s.sectionHead}>
-          <Text style={s.sectionTitle}>{title ?? ''}</Text>
+          <Text style={large ? s.sectionTitleLarge : s.sectionTitle} numberOfLines={1}>{title ?? ''}</Text>
           <View style={s.actions}>
             {acts.map(a => (
               <TouchableOpacity key={a.label} onPress={a.onPress} hitSlop={HIT}>
@@ -50,47 +57,74 @@ export function Section({ title, action, onAction, actions, footer, children, pl
           </View>
         </View>
       ) : null}
-      <View style={[s.group, plain && s.groupPlain]}>{plain ? children : withSeparators(children)}</View>
+      {header}
+      {Children.toArray(children).length > 0
+        ? <View style={[s.group, plain && s.groupPlain]}>{plain ? children : withSeparators(children)}</View>
+        : null}
       {footer ? <Text style={s.footer}>{footer}</Text> : null}
     </View>
   );
 }
 
-export function Item({ label, sub, value, valueColor, onPress, chevron, tone, icon, dot, right }: {
+// A plain card for free-form content.
+export const Card = ({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) => (
+  <View style={[s.group, s.groupPlain, style]}>{children}</View>
+);
+
+// An icon on a tinted rounded square, as in iOS Settings.
+export function IconTile({ icon, color = C.accent, size = 30 }: { icon: IconName; color?: string; size?: number }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: size * 0.27, backgroundColor: alpha(color, 0.18), alignItems: 'center', justifyContent: 'center' }}>
+      <Ionicons name={icon} size={size * 0.6} color={color} />
+    </View>
+  );
+}
+
+export function Item({ label, sub, value, valueColor, onPress, chevron, tone, icon, tint, dot, right, left, subLines = 2, labelLines = 1 }: {
   label: string; sub?: string; value?: string; valueColor?: string; onPress?: () => void; chevron?: boolean;
-  tone?: 'danger' | 'accent'; icon?: IconName; dot?: string; right?: ReactNode;
+  tone?: 'danger' | 'accent'; icon?: IconName; tint?: string; dot?: string; right?: ReactNode; left?: ReactNode;
+  subLines?: number; labelLines?: number;
 }) {
   const showChevron = chevron ?? !!onPress;
   const body = (
     <View style={s.item}>
+      {left}
       {dot ? <View style={[s.dot, { backgroundColor: dot }]} /> : null}
-      {icon ? <Ionicons name={icon} size={19} color={tone === 'danger' ? C.red : C.accent} style={s.itemIcon} /> : null}
+      {icon && tint ? <View style={s.itemIcon}><IconTile icon={icon} color={tint} /></View> : null}
+      {icon && !tint ? <Ionicons name={icon} size={20} color={tone === 'danger' ? C.red : C.accent} style={s.itemIcon} /> : null}
       <View style={s.itemMain}>
-        <Text style={[s.itemLabel, tone === 'danger' && { color: C.red }, tone === 'accent' && { color: C.accent }]} numberOfLines={1}>{label}</Text>
-        {sub ? <Text style={s.itemSub} numberOfLines={2}>{sub}</Text> : null}
+        <Text style={[s.itemLabel, tone === 'danger' && { color: C.red }, tone === 'accent' && { color: C.accent }]} numberOfLines={labelLines}>{label}</Text>
+        {sub ? <Text style={s.itemSub} numberOfLines={subLines}>{sub}</Text> : null}
       </View>
       {value ? <Text style={[s.itemValue, valueColor ? { color: valueColor } : null]} numberOfLines={1}>{value}</Text> : null}
       {right}
-      {showChevron ? <Ionicons name="chevron-forward" size={16} color={C.muted} style={{ marginLeft: 4 }} /> : null}
+      {showChevron ? <Ionicons name="chevron-forward" size={16} color={C.muted} style={{ marginLeft: 6 }} /> : null}
     </View>
   );
   return onPress ? <TouchableOpacity activeOpacity={0.6} onPress={onPress}>{body}</TouchableOpacity> : body;
 }
 
-export function InputItem({ label, value, onChange, unit, placeholder, keyboard = 'decimal-pad', autoCapitalize = 'sentences' }: {
+// Label left, typed value right. Tapping anywhere on the row starts typing.
+export function InputItem({ label, value, onChange, unit, placeholder, keyboard = 'decimal-pad', autoCapitalize = 'sentences', onBlur, autoFocus, maxLength }: {
   label: string; value: string; onChange: (v: string) => void; unit?: string; placeholder?: string;
   keyboard?: KeyboardTypeOptions; autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  onBlur?: () => void; autoFocus?: boolean; maxLength?: number;
 }) {
+  const ref = useRef<TextInput>(null);
   return (
-    <View style={s.item}>
-      <Text style={s.inputLabel} numberOfLines={1}>{label}</Text>
+    <Pressable style={s.item} onPress={() => ref.current?.focus()} accessible={false}>
+      <Text style={s.inputLabel} numberOfLines={2}>{label}</Text>
       <TextInput
+        ref={ref}
         style={s.inlineInput} value={value} onChangeText={onChange}
         placeholder={placeholder ?? '—'} placeholderTextColor={C.muted}
         keyboardType={keyboard} autoCapitalize={autoCapitalize} textAlign="right"
+        returnKeyType="done" onBlur={onBlur} autoFocus={autoFocus} maxLength={maxLength}
+        autoCorrect={isNumeric(keyboard) ? false : undefined}
+        accessibilityLabel={unit ? `${label}, ${unit}` : label}
       />
       {unit ? <Text style={s.unit}>{unit}</Text> : null}
-    </View>
+    </Pressable>
   );
 }
 
@@ -103,11 +137,17 @@ export function NotesInput({ value, onChange, placeholder = 'Notes' }: { value: 
   );
 }
 
-export function ToggleItem({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+// the browser preview colors the switch thumb itself unless told otherwise
+export const WEB_SWITCH = (Platform.OS === 'web' ? { activeThumbColor: '#FFFFFF' } : {}) as object;
+
+export function ToggleItem({ label, sub, value, onChange }: { label: string; sub?: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <View style={s.item}>
-      <Text style={[s.itemLabel, { flex: 1 }]}>{label}</Text>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} />
+      <View style={s.itemMain}>
+        <Text style={s.itemLabel}>{label}</Text>
+        {sub ? <Text style={s.itemSub}>{sub}</Text> : null}
+      </View>
+      <Switch value={value} onValueChange={v => { tick(); onChange(v); }} trackColor={{ true: C.accent, false: C.border }} thumbColor={C.white} {...WEB_SWITCH} />
     </View>
   );
 }
@@ -116,20 +156,56 @@ export function Disclosure({ title, summary, initiallyOpen = false, plain, child
   title: string; summary?: string; initiallyOpen?: boolean; plain?: boolean; children?: ReactNode;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
+  const toggle = () => {
+    if (Platform.OS === 'ios') LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    tick();
+    setOpen(o => !o);
+  };
   return (
     <View style={s.section}>
-      <TouchableOpacity style={s.disclosureHead} onPress={() => setOpen(o => !o)} activeOpacity={0.6}>
-        <Text style={[s.sectionTitle, { flex: 1 }]}>{title}</Text>
+      <TouchableOpacity style={[s.disclosureHead, !open && s.disclosureClosed]} onPress={toggle} activeOpacity={0.6}
+        accessibilityRole="button" accessibilityState={{ expanded: open }}>
+        <Text style={[open ? s.sectionTitle : s.disclosureTitle, { flex: 1 }]} numberOfLines={1}>{title}</Text>
         {summary && !open ? <Text style={s.disclosureSummary} numberOfLines={1}>{summary}</Text> : null}
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={C.textSoft} />
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={C.textSoft} />
       </TouchableOpacity>
       {open && <View style={[s.group, plain && s.groupPlain]}>{plain ? children : withSeparators(children)}</View>}
     </View>
   );
 }
 
+// A row of big one-tap actions ("Log session", "Measure"): the things a screen
+// is most often opened for, within thumb reach instead of at the bottom.
+export type QuickAction = { icon: IconName; label: string; onPress: () => void; color?: string };
+export function QuickActions({ actions, style }: { actions: QuickAction[]; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[s.quickRow, style]}>
+      {actions.map(a => (
+        <TouchableOpacity key={a.label} style={s.quick} onPress={() => { tick(); a.onPress(); }} activeOpacity={0.7}
+          accessibilityRole="button" accessibilityLabel={a.label}>
+          <View style={[s.quickIcon, { backgroundColor: alpha(a.color ?? C.accent, 0.16) }]}>
+            <Ionicons name={a.icon} size={22} color={a.color ?? C.accent} />
+          </View>
+          <Text style={[s.quickText, actions.length > 3 && { fontSize: 13 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>{a.label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
+// A read-only fact: name on the left, the whole value on the right (it wraps
+// instead of being cut off).
+export function Fact({ label, value, lines = 3 }: { label: string; value: string; lines?: number }) {
+  return (
+    <View style={s.fact}>
+      <Text style={s.factLabel}>{label}</Text>
+      <Text style={s.factValue} numberOfLines={lines}>{value}</Text>
+    </View>
+  );
+}
+
 export const Badge = ({ label, color }: { label: string; color: string }) => (
-  <View style={[s.badge, { backgroundColor: color + '24' }]}>
+  <View style={[s.badge, { backgroundColor: alpha(color, 0.16) }]}>
     <Text style={[s.badgeText, { color }]}>{label}</Text>
   </View>
 );
@@ -141,23 +217,23 @@ export function StatStrip({ items }: { items: { label: string; value: string; su
         <View key={it.label} style={[s.stripCell, i > 0 && s.stripDivider]}>
           <Text style={[s.stripValue, it.color ? { color: it.color } : null]} numberOfLines={1} adjustsFontSizeToFit>{it.value}</Text>
           <Text style={s.stripLabel} numberOfLines={1}>{it.label}</Text>
-          {it.sub ? <Text style={s.stripSub} numberOfLines={1}>{it.sub}</Text> : null}
+          {it.sub ? <Text style={s.stripSub} numberOfLines={2}>{it.sub}</Text> : null}
         </View>
       ))}
     </View>
   );
 }
 
-export function EmptyState({ icon, title, body, action, onAction }: {
-  icon: IconName; title: string; body?: string; action?: string; onAction?: () => void;
+export function EmptyState({ icon, title, body, action, onAction, compact }: {
+  icon: IconName; title: string; body?: string; action?: string; onAction?: () => void; compact?: boolean;
 }) {
   return (
-    <View style={s.empty}>
-      <Ionicons name={icon} size={40} color={C.muted} />
+    <View style={[s.empty, compact && { paddingVertical: 28 }]}>
+      <View style={s.emptyIcon}><Ionicons name={icon} size={30} color={C.accent} /></View>
       <Text style={s.emptyTitle}>{title}</Text>
       {body ? <Text style={s.emptyBody}>{body}</Text> : null}
       {action && onAction ? (
-        <TouchableOpacity style={s.emptyBtn} onPress={onAction}><Text style={s.emptyBtnText}>{action}</Text></TouchableOpacity>
+        <TouchableOpacity style={s.emptyBtn} onPress={onAction} activeOpacity={0.8}><Text style={s.emptyBtnText}>{action}</Text></TouchableOpacity>
       ) : null}
     </View>
   );
@@ -167,11 +243,31 @@ export function HeaderButton({ label, icon, onPress, disabled, inset }: {
   label?: string; icon?: IconName; onPress: () => void; disabled?: boolean; inset?: boolean;
 }) {
   return (
-    <TouchableOpacity onPress={onPress} disabled={disabled} hitSlop={HIT} style={[{ paddingHorizontal: 4 }, inset && { marginHorizontal: 12 }]}>
+    <TouchableOpacity onPress={onPress} disabled={disabled} hitSlop={HIT} style={[{ paddingHorizontal: 4 }, inset && { marginHorizontal: 12 }]}
+      accessibilityRole="button" accessibilityLabel={label}>
       {icon
-        ? <Ionicons name={icon} size={26} color={C.accent} />
+        ? <Ionicons name={icon} size={26} color={C.accent} style={disabled ? { opacity: 0.4 } : null} />
         : <Text style={[s.headerBtn, disabled && { opacity: 0.4 }]}>{label}</Text>}
     </TouchableOpacity>
+  );
+}
+
+// A search field, used above lists and inside picker sheets.
+export function SearchBox({ value, onChange, placeholder = 'Search', autoFocus, style }: {
+  value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean; style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={[s.search, style]}>
+      <Ionicons name="search" size={17} color={C.muted} />
+      <TextInput
+        style={s.searchInput} value={value} onChangeText={onChange} placeholder={placeholder}
+        placeholderTextColor={C.muted} autoCapitalize="none" autoCorrect={false} autoFocus={autoFocus}
+        clearButtonMode="while-editing" returnKeyType="search"
+      />
+      {Platform.OS !== 'ios' && value.length > 0 ? (
+        <TouchableOpacity onPress={() => onChange('')} hitSlop={HIT}><Ionicons name="close-circle" size={17} color={C.muted} /></TouchableOpacity>
+      ) : null}
+    </View>
   );
 }
 
@@ -187,6 +283,7 @@ export function Field({ label, value, onChange, placeholder, keyboard = 'decimal
       <TextInput
         style={commonStyles.input} value={value} onChangeText={onChange}
         placeholder={placeholder ?? ''} placeholderTextColor={C.muted} keyboardType={keyboard}
+        returnKeyType="done" autoCorrect={isNumeric(keyboard) ? false : undefined}
       />
       {hint ? <Text style={s.hint}>{hint}</Text> : null}
     </View>
@@ -195,39 +292,63 @@ export function Field({ label, value, onChange, placeholder, keyboard = 'decimal
 
 export const Row = ({ children }: { children: ReactNode }) => <View style={s.row}>{children}</View>;
 
-export function Segment<V extends string>({ options, value, onChange }: {
-  options: { value: V; label: string }[]; value: V; onChange: (v: V) => void;
+export function Segment<V extends string>({ options, value, onChange, style }: {
+  options: { value: V; label: string }[]; value: V; onChange: (v: V) => void; style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <View style={s.segment}>
-      {options.map(o => (
-        <TouchableOpacity key={o.value} style={[s.segBtn, value === o.value && s.segOn]} onPress={() => onChange(o.value)}>
-          <Text style={[s.segText, value === o.value && s.segTextOn]}>{o.label}</Text>
-        </TouchableOpacity>
-      ))}
+    <View style={[s.segment, style]} accessibilityRole="tablist">
+      {options.map(o => {
+        const on = value === o.value;
+        return (
+          <TouchableOpacity key={o.value} style={[s.segBtn, on && s.segOn]} activeOpacity={0.7}
+            onPress={() => { if (!on) { tick(); onChange(o.value); } }}
+            accessibilityRole="tab" accessibilityState={{ selected: on }}>
+            <Text style={[s.segText, on && s.segTextOn]} numberOfLines={1}>{o.label}</Text>
+          </TouchableOpacity>
+        );
+      })}
     </View>
   );
 }
 
-export function Chips({ items, selected, onSelect }: {
+export function Chips({ items, selected, onSelect, wrap, style }: {
   items: { key: string; label: string }[]; selected: string | null; onSelect: (key: string) => void;
+  wrap?: boolean; style?: StyleProp<ViewStyle>;
 }) {
+  const chips = items.map(it => {
+    const on = selected === it.key;
+    return (
+      <TouchableOpacity key={it.key} style={[s.chip, on && s.chipOn, wrap && { marginBottom: 8 }]} activeOpacity={0.7}
+        onPress={() => { tick(); onSelect(it.key); }} accessibilityRole="button" accessibilityState={{ selected: on }}>
+        <Text style={[s.chipText, on && s.chipTextOn]}>{it.label}</Text>
+      </TouchableOpacity>
+    );
+  });
+  if (wrap) return <View style={[s.chipWrap, style]}>{chips}</View>;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={{ paddingRight: 8 }}>
-      {items.map(it => (
-        <TouchableOpacity key={it.key} style={[s.chip, selected === it.key && s.chipOn]} onPress={() => onSelect(it.key)}>
-          <Text style={[s.chipText, selected === it.key && s.chipTextOn]}>{it.label}</Text>
-        </TouchableOpacity>
-      ))}
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[s.chipScroll, style]}
+      contentContainerStyle={{ paddingRight: 8 }} keyboardShouldPersistTaps="handled">
+      {chips}
     </ScrollView>
   );
 }
 
-export function Note({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warn' | 'good' }) {
+export function Note({ children, tone = 'info', icon, action, onAction }: {
+  children: ReactNode; tone?: 'info' | 'warn' | 'good'; icon?: IconName; action?: string; onAction?: () => void;
+}) {
   const color = tone === 'warn' ? C.orange : tone === 'good' ? C.green : C.accent;
+  const glyph: IconName = icon ?? (tone === 'warn' ? 'alert-circle' : tone === 'good' ? 'checkmark-circle' : 'information-circle');
   return (
-    <View style={[s.note, { backgroundColor: color + '14', borderLeftColor: color }]}>
-      <Text style={s.noteText}>{children}</Text>
+    <View style={[s.note, { backgroundColor: alpha(color, 0.12) }]}>
+      <Ionicons name={glyph} size={19} color={color} style={{ marginTop: 1 }} />
+      <View style={{ flex: 1 }}>
+        <Text style={s.noteText}>{children}</Text>
+        {action && onAction ? (
+          <TouchableOpacity onPress={onAction} hitSlop={HIT} style={{ marginTop: 6, alignSelf: 'flex-start' }}>
+            <Text style={[s.noteAction, { color }]}>{action}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -263,81 +384,108 @@ export function Table({ head, rows, flex }: { head: string[]; rows: TableRow[]; 
   );
 }
 
-export function Button({ label, onPress, kind = 'primary', disabled }: {
-  label: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'danger'; disabled?: boolean;
+export function Button({ label, onPress, kind = 'primary', disabled, icon, loading, style }: {
+  label: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'danger' | 'tinted'; disabled?: boolean;
+  icon?: IconName; loading?: boolean; style?: StyleProp<ViewStyle>;
 }) {
-  const style = kind === 'primary' ? commonStyles.primaryBtn : kind === 'danger' ? commonStyles.dangerBtn : s.secondary;
-  const text = kind === 'primary' ? commonStyles.primaryBtnText : kind === 'danger' ? commonStyles.dangerBtnText : s.secondaryText;
+  const box = kind === 'primary' ? s.btnPrimary : kind === 'danger' ? s.btnDanger : kind === 'tinted' ? s.btnTinted : s.btnSecondary;
+  const color = kind === 'primary' ? C.onAccent : kind === 'danger' ? C.red : kind === 'tinted' ? C.accent : C.text;
   return (
-    <TouchableOpacity style={[style, disabled && { opacity: 0.5 }]} onPress={onPress} disabled={disabled}>
-      <Text style={text}>{label}</Text>
+    <TouchableOpacity style={[s.btn, box, (disabled || loading) && { opacity: 0.5 }, style]} activeOpacity={0.8}
+      onPress={() => { tick(); onPress(); }} disabled={disabled || loading} accessibilityRole="button">
+      {loading
+        ? <ActivityIndicator color={color} />
+        : <>
+            {icon ? <Ionicons name={icon} size={19} color={color} /> : null}
+            <Text style={[s.btnText, { color }, kind === 'danger' && { fontFamily: F.medium, fontSize: 16 }]} numberOfLines={1}>{label}</Text>
+          </>}
     </TouchableOpacity>
   );
 }
 
 const s = StyleSheet.create({
-  section:       { marginTop: 18 },
-  sectionHead:   { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 8, marginHorizontal: 4 },
-  sectionTitle: { fontFamily: F.semibold, fontSize: 14, color: C.textSoft },
+  quickRow:      { flexDirection: 'row', gap: 10, marginTop: 16 },
+  quick:         { flex: 1, backgroundColor: C.card, borderRadius: R.lg, paddingVertical: 14, paddingHorizontal: 4, alignItems: 'center', gap: 8 },
+  quickIcon:     { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  quickText:     { color: C.text, fontSize: 14, fontFamily: F.semibold },
+  fact:          { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 16, paddingVertical: 13, minHeight: 48, gap: 16 },
+  factLabel:     { fontFamily: F.medium, fontSize: 16, color: C.textSoft, flexShrink: 0, maxWidth: '45%', lineHeight: 22 },
+  factValue:     { fontFamily: F.medium, fontSize: 17, color: C.text, flex: 1, textAlign: 'right', lineHeight: 22 },
+  section:       { marginTop: 22 },
+  sectionLarge:  { marginTop: 28 },
+  sectionHead:   { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 8, marginHorizontal: 4, gap: 12 },
+  sectionTitle:  { fontFamily: F.semibold, fontSize: 14, color: C.textSoft, flexShrink: 1 },
+  sectionTitleLarge: { fontFamily: F.bold, fontSize: 21, color: C.text, flexShrink: 1 },
   actions:       { flexDirection: 'row', gap: 16 },
   sectionAction: { fontFamily: F.semibold, fontSize: 15, color: C.accent },
-  group: { backgroundColor: C.card, borderRadius: 12, overflow: 'hidden' },
+  group:         { backgroundColor: C.card, borderRadius: R.lg, overflow: 'hidden' },
   groupPlain:    { padding: 14 },
   sep:           { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginLeft: 16 },
-  footer:        { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 6, marginHorizontal: 4, lineHeight: 17 },
-  item: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 13, minHeight: 52 },
+  footer:        { fontFamily: F.regular, fontSize: 13, color: C.muted, marginTop: 7, marginHorizontal: 4, lineHeight: 18 },
+  item:          { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, minHeight: 52 },
   itemIcon:      { marginRight: 12 },
-  dot:           { width: 8, height: 8, borderRadius: 4, marginRight: 12 },
+  dot:           { width: 9, height: 9, borderRadius: 5, marginRight: 12 },
   itemMain:      { flex: 1, minWidth: 0 },
-  itemLabel: { fontFamily: F.medium, fontSize: 17, color: C.text },
-  itemSub: { fontFamily: F.regular, fontSize: 14, color: C.textSoft, marginTop: 2 },
-  itemValue: { fontFamily: F.numMedium, fontSize: 17, color: C.textSoft, marginLeft: 12, fontVariant: ['tabular-nums'], maxWidth: '55%' },
-  inputLabel: { fontFamily: F.medium, fontSize: 17, color: C.text, marginRight: 12, maxWidth: '50%' },
-  inlineInput: { fontFamily: F.numMedium, flex: 1, fontSize: 18, color: C.text, paddingVertical: 2, fontVariant: ['tabular-nums'] },
-  unit: { fontFamily: F.regular, fontSize: 15, color: C.muted, marginLeft: 6 },
-  notes: { fontFamily: F.regular, color: C.text, fontSize: 16, minHeight: 90, padding: 14, lineHeight: 22 },
+  itemLabel:     { fontFamily: F.medium, fontSize: 17, color: C.text },
+  itemSub:       { fontFamily: F.regular, fontSize: 14, color: C.textSoft, marginTop: 2, lineHeight: 19 },
+  itemValue:     { fontFamily: F.numMedium, fontSize: 17, color: C.textSoft, marginLeft: 12, fontVariant: ['tabular-nums'], maxWidth: '55%' },
+  inputLabel:    { fontFamily: F.medium, fontSize: 17, color: C.text, marginRight: 12, flexShrink: 0, maxWidth: '62%' },
+  inlineInput:   { fontFamily: F.numMedium, flex: 1, minWidth: 40, fontSize: 18, color: C.text, paddingVertical: 4, fontVariant: ['tabular-nums'], textAlign: 'right' },
+  unit:          { fontFamily: F.regular, fontSize: 15, color: C.muted, marginLeft: 6, minWidth: 18 },
+  notes:         { fontFamily: F.regular, color: C.text, fontSize: 16, minHeight: 90, padding: 14, lineHeight: 22 },
   disclosureHead:{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, marginHorizontal: 4 },
-  disclosureSummary: { fontFamily: F.regular, fontSize: 13, color: C.muted, maxWidth: '55%' },
-  badge:         { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, alignSelf: 'flex-start' },
-  badgeText:     { fontSize: 12, fontFamily: F.bold },
-  strip:         { flexDirection: 'row', backgroundColor: C.card, borderRadius: 14, paddingVertical: 14 },
+  disclosureClosed: { backgroundColor: C.card, borderRadius: R.lg, marginHorizontal: 0, marginBottom: 0, paddingHorizontal: 16, minHeight: 52 },
+  disclosureTitle: { fontFamily: F.medium, fontSize: 17, color: C.text },
+  disclosureSummary: { fontFamily: F.regular, fontSize: 14, color: C.textSoft, maxWidth: '50%' },
+  badge:         { borderRadius: 7, paddingHorizontal: 8, paddingVertical: 3, alignSelf: 'flex-start' },
+  badgeText:     { fontSize: 12.5, fontFamily: F.bold },
+  strip:         { flexDirection: 'row', backgroundColor: C.card, borderRadius: R.lg, paddingVertical: 14 },
   stripCell:     { flex: 1, alignItems: 'center', paddingHorizontal: 4 },
   stripDivider:  { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.line },
-  stripValue: { fontFamily: F.numBold, fontSize: 26, color: C.text, fontVariant: ['tabular-nums'] },
-  stripLabel: { fontFamily: F.medium, fontSize: 13, color: C.textSoft, marginTop: 1 },
-  stripSub:      { fontFamily: F.regular, fontSize: 11, color: C.muted, marginTop: 1 },
-  empty:         { alignItems: 'center', paddingVertical: 56, paddingHorizontal: 24 },
-  emptyTitle:    { fontSize: 17, fontFamily: F.bold, color: C.text, marginTop: 12 },
-  emptyBody:     { fontFamily: F.regular, fontSize: 14, color: C.textSoft, marginTop: 6, textAlign: 'center', lineHeight: 20 },
-  emptyBtn:      { marginTop: 16, backgroundColor: C.accent, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 11 },
-  emptyBtnText: { fontFamily: F.semibold, color: C.onAccent, fontSize: 16 },
-  headerBtn: { fontFamily: F.semibold, color: C.accent, fontSize: 17 },
+  stripValue:    { fontFamily: F.numBold, fontSize: 26, color: C.text, fontVariant: ['tabular-nums'] },
+  stripLabel:    { fontFamily: F.medium, fontSize: 13, color: C.textSoft, marginTop: 1 },
+  stripSub:      { fontFamily: F.regular, fontSize: 11, color: C.muted, marginTop: 1, textAlign: 'center' },
+  empty:         { alignItems: 'center', paddingVertical: 52, paddingHorizontal: 24 },
+  emptyIcon:     { width: 64, height: 64, borderRadius: 32, backgroundColor: alpha(C.accent, 0.14), alignItems: 'center', justifyContent: 'center' },
+  emptyTitle:    { fontSize: 19, fontFamily: F.bold, color: C.text, marginTop: 14, textAlign: 'center' },
+  emptyBody:     { fontFamily: F.regular, fontSize: 15, color: C.textSoft, marginTop: 6, textAlign: 'center', lineHeight: 21 },
+  emptyBtn:      { marginTop: 18, backgroundColor: C.accent, borderRadius: R.md, paddingHorizontal: 20, paddingVertical: 12 },
+  emptyBtnText:  { fontFamily: F.semibold, color: C.onAccent, fontSize: 16 },
+  headerBtn:     { fontFamily: F.semibold, color: C.accent, fontSize: 17 },
+  search:        { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.surface, borderRadius: 11, paddingHorizontal: 11, height: 40 },
+  searchInput:   { fontFamily: F.regular, flex: 1, fontSize: 17, color: C.text, paddingVertical: 0 },
   field:         { flex: 1 },
-  hint:          { fontFamily: F.regular, color: C.muted, fontSize: 11, marginTop: -6, marginBottom: 10 },
+  hint:          { fontFamily: F.regular, color: C.muted, fontSize: 12, marginTop: -6, marginBottom: 10 },
   row:           { flexDirection: 'row', gap: 10 },
-  segment:       { flexDirection: 'row', backgroundColor: C.surface, borderRadius: 10, padding: 3, marginBottom: 12 },
-  segBtn:        { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
-  segOn: { backgroundColor: C.thumb },
-  segText: { fontFamily: F.medium, color: C.textSoft, fontSize: 15 },
-  segTextOn: { fontFamily: F.semibold, color: C.text },
+  segment:       { flexDirection: 'row', backgroundColor: C.surface, borderRadius: 11, padding: 3, marginBottom: 12 },
+  segBtn:        { flex: 1, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 9, alignItems: 'center', justifyContent: 'center', minHeight: 36 },
+  segOn:         { backgroundColor: C.thumb, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.12, shadowRadius: 2 },
+  segText:       { fontFamily: F.medium, color: C.textSoft, fontSize: 15 },
+  segTextOn:     { fontFamily: F.semibold, color: C.text },
   chipScroll:    { marginBottom: 12, flexGrow: 0 },
-  chip:          { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: C.surface, marginRight: 8 },
-  chipOn:        { backgroundColor: C.accent + '2a' },
-  chipText: { fontFamily: F.medium, color: C.textSoft, fontSize: 15 },
-  chipTextOn:    { color: C.accent },
-  note:          { borderLeftWidth: 3, borderRadius: 8, padding: 12, marginBottom: 10 },
-  noteText: { fontFamily: F.regular, color: C.text, fontSize: 15, lineHeight: 21 },
-  stat:          { flex: 1, backgroundColor: C.card, borderRadius: 12, padding: 12 },
-  statLabel:     { color: C.textSoft, fontSize: 12, fontFamily: F.semibold },
-  statValue: { fontFamily: F.numBold, color: C.text, fontSize: 22, marginTop: 3, fontVariant: ['tabular-nums'] },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap' },
+  chip:          { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: C.surface, marginRight: 8, minHeight: 36, justifyContent: 'center' },
+  chipOn:        { backgroundColor: alpha(C.accent, 0.2) },
+  chipText:      { fontFamily: F.medium, color: C.textSoft, fontSize: 15 },
+  chipTextOn:    { color: C.accent, fontFamily: F.semibold },
+  note:          { flexDirection: 'row', gap: 10, borderRadius: R.md, padding: 12, marginBottom: 10 },
+  noteText:      { fontFamily: F.regular, color: C.text, fontSize: 15, lineHeight: 21 },
+  noteAction:    { fontFamily: F.semibold, fontSize: 15 },
+  stat:          { flex: 1, backgroundColor: C.card, borderRadius: R.md, padding: 12 },
+  statLabel:     { color: C.textSoft, fontSize: 13, fontFamily: F.semibold },
+  statValue:     { fontFamily: F.numBold, color: C.text, fontSize: 22, marginTop: 3, fontVariant: ['tabular-nums'] },
   statSub:       { fontFamily: F.regular, color: C.muted, fontSize: 12, marginTop: 2 },
-  table:         { marginBottom: 12, backgroundColor: C.card, borderRadius: 14, overflow: 'hidden' },
+  table:         { marginBottom: 12, backgroundColor: C.card, borderRadius: R.lg, overflow: 'hidden' },
   thead:         { flexDirection: 'row', paddingVertical: 9, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
-  th:            { fontSize: 12, fontFamily: F.semibold, color: C.textSoft },
+  th:            { fontSize: 12.5, fontFamily: F.semibold, color: C.textSoft },
   tr:            { flexDirection: 'row', paddingVertical: 9, paddingHorizontal: 12 },
   trLine:        { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
-  trPick:        { backgroundColor: C.green + '14' },
-  td: { fontFamily: F.numMedium, fontSize: 16, fontVariant: ['tabular-nums'] },
-  secondary:     { backgroundColor: C.card, borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 10 },
-  secondaryText: { color: C.text, fontFamily: F.semibold, fontSize: 15 },
+  trPick:        { backgroundColor: alpha(C.green, 0.1) },
+  td:            { fontFamily: F.numMedium, fontSize: 16, fontVariant: ['tabular-nums'] },
+  btn:           { flexDirection: 'row', gap: 8, borderRadius: R.md, minHeight: 50, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
+  btnPrimary:    { backgroundColor: C.accent },
+  btnSecondary:  { backgroundColor: C.card },
+  btnTinted:     { backgroundColor: alpha(C.accent, 0.16) },
+  btnDanger:     { backgroundColor: 'transparent', marginTop: 6 },
+  btnText:       { fontFamily: F.semibold, fontSize: 17 },
 });

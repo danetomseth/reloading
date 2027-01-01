@@ -38,10 +38,15 @@ const DARK = {
   orange:   '#FF9F0A',
   red:      '#FF453A',
   purple:   '#BF5AF2',
+  blue:     '#0A84FF',
   muted:    '#6E6E73',
   textSoft: '#98989F',
   text:     '#FFFFFF',
   white:    '#FFFFFF',
+  sheet:    '#1C1C1E',  // bottom sheets sit above the page
+  sheetCard:'#2C2C2E',  // grouped rows inside a sheet
+  scrim:    'rgba(0,0,0,0.6)',
+  press:    'rgba(255,255,255,0.08)',
 };
 const LIGHT: typeof DARK = {
   bg:       '#F2F2F7',
@@ -56,15 +61,24 @@ const LIGHT: typeof DARK = {
   onAccent: '#FFFFFF',
   green:    '#248A3D',
   teal:     '#0071A4',
-  orange:   '#C93400',
+  orange:   '#B85C00',  // amber that still reads on white (the system orange leans red)
   red:      '#D70015',
   purple:   '#8944AB',
+  blue:     '#0040DD',
   muted:    '#8E8E93',
   textSoft: '#5F5F65',
   text:     '#000000',
   white:    '#FFFFFF',
+  sheet:    '#F2F2F7',
+  sheetCard:'#FFFFFF',
+  scrim:    'rgba(0,0,0,0.35)',
+  press:    'rgba(0,0,0,0.06)',
 };
 export const C = isDark ? DARK : LIGHT;
+
+// hex color + opacity (0..1) as an 8-digit hex
+export const alpha = (hex: string, a: number) =>
+  hex + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, '0');
 
 export const uid = () =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -73,6 +87,12 @@ export const statusColor = (status: string) =>
   status === 'proven'    ? C.green :
   status === 'promising' ? C.teal  :
   status === 'retired'   ? C.muted : C.textSoft;
+
+// ── layout ───────────────────────────────────────────────────────────────────
+// One spacing scale and one set of radii, so every screen lines up.
+export const S = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 } as const;
+export const R = { sm: 8, md: 12, lg: 16, xl: 22, pill: 999 } as const;
+export const HIT = { top: 10, bottom: 10, left: 10, right: 10 };
 
 // ── type ─────────────────────────────────────────────────────────────────────
 // Barlow (DIN lineage: road signs, instruments) for text; Barlow Semi
@@ -109,9 +129,9 @@ export const Type = StyleSheet.create({
 
 export const commonStyles = StyleSheet.create({
   screen:  { flex: 1, backgroundColor: C.bg },
-  content: { padding: 16, paddingBottom: 80 },
+  content: { padding: 16, paddingBottom: 48 },
   center:  { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: C.bg },
-  card:    { backgroundColor: C.card, borderRadius: 12, padding: 16, marginBottom: 12 },
+  card:    { backgroundColor: C.card, borderRadius: R.lg, padding: 16, marginBottom: 12 },
   label:   { fontFamily: F.medium, fontSize: 14, color: C.textSoft, marginBottom: 6 },
   input: {
     fontFamily: F.regular,
@@ -131,8 +151,8 @@ export const commonStyles = StyleSheet.create({
     justifyContent: 'center' as const, alignItems: 'center' as const,
     shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 8,
   },
-  primaryBtn:     { backgroundColor: C.accent, borderRadius: 12, paddingVertical: 15, alignItems: 'center' as const, marginTop: 16 },
+  primaryBtn:     { backgroundColor: C.accent, borderRadius: R.md, paddingVertical: 15, alignItems: 'center' as const, marginTop: 16 },
   primaryBtnText: { fontFamily: F.semibold, color: C.onAccent, fontSize: 17 },
-  dangerBtn:      { backgroundColor: 'transparent', borderRadius: 12, paddingVertical: 15, alignItems: 'center' as const, marginTop: 6 },
+  dangerBtn:      { backgroundColor: 'transparent', borderRadius: R.md, paddingVertical: 15, alignItems: 'center' as const, marginTop: 6 },
   dangerBtnText:  { fontFamily: F.medium, color: C.red, fontSize: 16 },
 });

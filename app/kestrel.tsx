@@ -1,11 +1,14 @@
 // Kestrel connection: live weather, and a one-time match to the meter's
 // screen so the app knows where each value sits in its Bluetooth data.
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, Share, Alert } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, Share, Alert } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { C, F, Type, commonStyles } from '../lib/theme';
+import { C, F, HIT, R, Type } from '../lib/theme';
 import { Button, Disclosure, InputItem, Item, Note, Section } from '../components/Form';
+import { Page } from '../components/Screen';
+import { toast } from '../components/Toast';
+import { success } from '../lib/feedback';
 import { BLE_NEEDS_BUILD, Seen, bleAvailable, bleReady, scanDevices, shortUuid, systemConnected } from '../lib/ble';
 import { KESTREL_SERVICE, connectKestrel, disconnectKestrel, forgetKestrel, isFresh, looksLikeKestrel, teachKestrel, useKestrel } from '../lib/kestrel';
 import { QUANTITIES, Quantity, describeField } from '../lib/kestrelDecode';
@@ -70,6 +73,7 @@ export default function KestrelScreen() {
     if (r.learned.length) parts.push(`Matched ${r.learned.map(name).join(', ')}. Check the live values against the Kestrel.`);
     if (r.failed.length) parts.push(`Couldn’t find ${r.failed.map(name).join(', ')} in its data. Check the value and units, and try again.`);
     setResult({ tone: r.failed.length ? 'warn' : 'good', text: parts.join(' ') });
+    if (r.learned.length && !r.failed.length) { success(); toast('Matched to your Kestrel'); }
     setEntries({ temp: '', humidity: '', pressure: '', wind: '', da: '' });
   };
 
@@ -91,10 +95,10 @@ export default function KestrelScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Kestrel' }} />
-      <ScrollView style={commonStyles.screen} contentContainerStyle={commonStyles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <Page>
         {!available && <Note tone="warn">{BLE_NEEDS_BUILD}</Note>}
 
-        <View style={st.card}>
+        <View style={[st.card, { marginTop: 4 }]}>
           <View style={[st.dot, { backgroundColor: connected ? C.green : k.status === 'connecting' ? C.orange : C.muted }]} />
           <View style={{ flex: 1 }}>
             <Text style={Type.headline}>{connected ? k.device?.name ?? 'Kestrel' : k.status === 'connecting' ? 'Connecting' : 'Not connected'}</Text>
@@ -105,7 +109,7 @@ export default function KestrelScreen() {
           {k.status === 'connecting'
             ? <ActivityIndicator color={C.accent} />
             : (
-              <TouchableOpacity style={[st.btn, connected && st.btnQuiet]} disabled={!available}
+              <TouchableOpacity style={[st.btn, connected && st.btnQuiet, !available && { opacity: 0.4 }]} disabled={!available} hitSlop={HIT} accessibilityRole="button"
                 onPress={() => (connected ? disconnectKestrel() : connectKestrel())}>
                 <Text style={[st.btnText, connected && { color: C.accent }]}>{connected ? 'Disconnect' : 'Connect'}</Text>
               </TouchableOpacity>
@@ -165,15 +169,15 @@ export default function KestrelScreen() {
               { text: 'Forget', style: 'destructive', onPress: () => { forgetKestrel(); setResult(null); } },
             ])} /> : null}
         </Section>
-      </ScrollView>
+      </Page>
     </>
   );
 }
 
 const st = StyleSheet.create({
-  card:      { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 14, padding: 16 },
+  card:      { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: R.lg, padding: 16 },
   dot:       { width: 10, height: 10, borderRadius: 5 },
-  btn:       { backgroundColor: C.accent, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
+  btn:       { backgroundColor: C.accent, borderRadius: 20, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center' },
   btnQuiet:  { backgroundColor: C.surface },
   btnText:   { fontFamily: F.semibold, fontSize: 15, color: C.onAccent },
 });
