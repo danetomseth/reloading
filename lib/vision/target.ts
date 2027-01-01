@@ -123,15 +123,22 @@ export function analyzeOverview(img: RGBA, shots: number, holeDiaIn: number): Ov
 
 // Where to crop the original photo for a group (overview pixels): the group
 // plus a margin, never smaller than a few inches so the grid fit has lines.
+// A group near the edge of the grid or the photo leaves only a few lines in
+// a small crop (the fit needs three each way, and holes, print and aiming
+// marks hide some), so the window is at least 4.5" and slides inward at the
+// photo's edges rather than being cut short.
 export function cropRect(ov: Overview, g: GroupBox, marginIn = 1.5, minIn = 4.5): Rect {
   const P = groupHint(ov, g).pxPerIn;
   const cx = (g.x0 + g.x1) / 2, cy = (g.y0 + g.y1) / 2;
   const hw = Math.max((g.x1 - g.x0) / 2 + marginIn * P, (minIn * P) / 2);
   const hh = Math.max((g.y1 - g.y0) / 2 + marginIn * P, (minIn * P) / 2);
-  return {
-    x0: Math.max(0, cx - hw), y0: Math.max(0, cy - hh),
-    x1: Math.min(ov.width, cx + hw), y1: Math.min(ov.height, cy + hh),
+  const span = (c: number, half: number, size: number): [number, number] => {
+    if (2 * half >= size) return [0, size];
+    const lo = Math.min(Math.max(0, c - half), size - 2 * half);
+    return [lo, lo + 2 * half];
   };
+  const [x0, x1] = span(cx, hw, ov.width), [y0, y1] = span(cy, hh, ov.height);
+  return { x0, y0, x1, y1 };
 }
 
 // Line angles and scale where a group sits (overview pixels): perspective
@@ -151,7 +158,7 @@ export function analyzeGroup(img: RGBA, o: {
   const { lo, nv } = channels(img);
   // perspective bends lines across a photo, so measure the angle and spacing
   // here rather than trusting the whole-photo estimate
-  const li = lineImage(lo, o.pxPerIn >= 110 ? 2 : 1);
+  const li = lineImage(lo, o.pxPerIn >= 200 ? 2 : 1);
   const local = coarseGrid(li);
   const hint = local && Math.abs((local.pX + local.pY) / 2 / o.pxPerIn - 1) < 0.3
     ? { phiX: local.phiX, phiY: local.phiY, p: (local.pX + local.pY) / 2 }

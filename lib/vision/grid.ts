@@ -418,7 +418,7 @@ function follow(lp: LinePixels, anchor: GridLine, p: number, w: number, h: numbe
       const f = refineLine(lp, pred, step);
       let ok = false;
       if (f) {
-        const g = geo(f);
+        const g = { ...geo(f), k };   // f.k is still 0 here
         const sp = (g.c - a.c) / (k - a.k);
         const tol = b ? [0.8, 1.25] : [0.72, 1.35];
         ok = sp > tol[0] * step && sp < tol[1] * step && Math.abs(g.phi - phi) < (3 * Math.PI) / 180;
