@@ -11,11 +11,20 @@ type KeepAwakeModule = typeof import('expo-keep-awake');
 
 let Haptics: HapticsModule | null = null;
 let KeepAwake: KeepAwakeModule | null = null;
+
+// Is the native half of a package in this build? Checked before loading the
+// package: expo-haptics would load without it and only fail once called, and
+// expo-keep-awake would fail to load at all.
+const inThisBuild = (nativeName: string): boolean => {
+  try { return !!(require('expo') as typeof import('expo')).requireOptionalNativeModule(nativeName); }
+  catch { return false; }
+};
 if (Platform.OS !== 'web') {
-  try { Haptics = require('expo-haptics') as HapticsModule; } catch { Haptics = null; }
-  try { KeepAwake = require('expo-keep-awake') as KeepAwakeModule; } catch { KeepAwake = null; }
+  try { if (inThisBuild('ExpoHaptics')) Haptics = require('expo-haptics') as HapticsModule; } catch { Haptics = null; }
+  try { if (inThisBuild('ExpoKeepAwake')) KeepAwake = require('expo-keep-awake') as KeepAwakeModule; } catch { KeepAwake = null; }
 }
 
+// true only when this build can really buzz; Settings shows it
 export const hapticsAvailable = !!Haptics;
 
 const quiet = (p: Promise<unknown> | undefined) => { p?.catch(() => {}); };
