@@ -44,6 +44,13 @@ export const kestrelState = () => state;
 export function useKestrel(): KestrelState {
   return useSyncExternalStore(subscribe, kestrelState, kestrelState);
 }
+// Just the connection line, for screens that don't show live values: they
+// re-render only when it changes, not on every Bluetooth message.
+const statusLine = () => `${state.status}|${state.device?.name ?? ''}`;
+export function useKestrelStatus(): { status: KestrelStatus; name: string } {
+  const [status, name] = useSyncExternalStore(subscribe, statusLine, statusLine).split('|');
+  return { status: status as KestrelStatus, name };
+}
 
 async function loadMap() {
   if (loaded) return;
@@ -74,12 +81,30 @@ function onData(c: Characteristic) {
   const h = (history[c.uuid] = history[c.uuid] ?? []);
   h.push({ bytes, at: now });
   if (h.length > KEEP) h.splice(0, h.length - KEEP);
-  const chars = state.chars.map(x => (x.uuid === c.uuid ? { ...x, hex: hex(bytes), at: now } : x));
+  pending.add(c.uuid);
+  // a meter can send many messages a second: tell the screens at most
+  // twice a second so the app stays responsive
+  if (!flush) flush = setTimeout(flushData, 500);
+}
+
+let flush: ReturnType<typeof setTimeout> | null = null;
+const pending = new Set<string>();
+function flushData() {
+  flush = null;
+  const now = Date.now();
+  const chars = state.chars.map(x => {
+    const h = pending.has(x.uuid) ? history[x.uuid] : undefined;
+    return h?.length ? { ...x, hex: hex(h[h.length - 1].bytes), at: h[h.length - 1].at } : x;
+  });
+  pending.clear();
   state = { ...state, chars, updated: now };
   set({ values: recompute() });
 }
 
 function cleanup() {
+  if (flush) clearTimeout(flush);
+  flush = null;
+  pending.clear();
   subs.forEach(s => { try { s.remove(); } catch { /* gone */ } });
   subs = [];
   if (poll) clearInterval(poll);

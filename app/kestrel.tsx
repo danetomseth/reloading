@@ -41,10 +41,15 @@ export default function KestrelScreen() {
     // devices already connected to the phone don't show up in a scan
     const linked = await systemConnected([KESTREL_SERVICE]);
     setNearby(linked.map(d => ({ ...d, name: d.name ?? 'Connected device' })));
-    stopScan.current = scanDevices(
-      d => { if (d.name) setNearby(p => (p.some(x => x.id === d.id) ? p : [...p, d].sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999)))); },
+    // batch what the scan sees so a busy place doesn't lock up the screen
+    const seen = new Map<string, Seen>(linked.map(d => [d.id, { ...d, name: d.name ?? 'Connected device' }]));
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const show = () => { timer = null; setNearby([...seen.values()].sort((a, b) => Number(!!b.connected) - Number(!!a.connected) || (b.rssi ?? -999) - (a.rssi ?? -999)).slice(0, 60)); };
+    const stop = scanDevices(
+      d => { if (!d.name || seen.has(d.id)) return; seen.set(d.id, d); if (!timer) timer = setTimeout(show, 500); },
       msg => Alert.alert('Bluetooth', msg),
     );
+    stopScan.current = () => { stop(); if (timer) clearTimeout(timer); };
     setTimeout(() => { stopScan.current?.(); stopScan.current = null; setPicking(false); }, 15000);
   };
 
