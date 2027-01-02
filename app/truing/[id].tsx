@@ -9,7 +9,7 @@ import { File } from 'expo-file-system';
 import { db, Load, Rifle, Session, uid } from '../../lib/supabase';
 import { C, commonStyles, F, HIT, R, alpha } from '../../lib/theme';
 import { cachedGet, cachedList } from '../../lib/cache';
-import { Button, Card, Chips, EmptyState, Field, Note, Row, Section, Segment, Stat, Table, TableRow, ToggleItem, useDebounced } from '../../components/Form';
+import { Button, Card, Chips, EmptyState, Field, Note, Row, Section, Segment, Stat, Table, TableRow, ToggleItem, useDebounced, NumberBox } from '../../components/Form';
 import { Page } from '../../components/Screen';
 import { DateBox } from '../../components/Sheet';
 import { toast } from '../../components/Toast';
@@ -403,7 +403,7 @@ function MvStep({ load, profile, input, unit, saving, onSave, onSaveSessions, ra
               </Text>
             </TouchableOpacity>
             <View style={[styles.tempBox, num(r.temp) == null && styles.tempBoxEmpty]}>
-              <TextInput style={styles.tempInput} value={r.temp} onChangeText={v => setRowTemp(r, v)}
+              <NumberBox style={styles.tempInput} value={r.temp} onChangeText={v => setRowTemp(r, v)}
                 placeholder="Temp" placeholderTextColor={C.muted} keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus />
               <Text style={styles.tempUnit}>{filled.has(r.id) && r.temp ? '°F log' : '°F'}</Text>
             </View>
@@ -491,7 +491,7 @@ function Mini({ label, value, onChange, keyboard = 'decimal-pad' }: {
   return (
     <View style={{ flex: 1 }}>
       <Text style={styles.miniLabel} numberOfLines={1}>{label}</Text>
-      <TextInput style={styles.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted} keyboardType={keyboard}
+      <NumberBox style={styles.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted} keyboardType={keyboard}
         returnKeyType="done" selectTextOnFocus />
     </View>
   );

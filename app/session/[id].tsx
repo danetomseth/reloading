@@ -11,7 +11,7 @@ import { atmoFromText, buildInput, num, readProfile, scopeUnit } from '../../lib
 import { densityAltitude } from '../../lib/ballistics/atmosphere';
 import { solve } from '../../lib/ballistics/solver';
 import { fromMil } from '../../lib/ballistics/truing';
-import { Button, Chips, Disclosure, HeaderButton, InputItem, Item, Note, NotesInput, Row, Section, useDebounced } from '../../components/Form';
+import { Button, Chips, Disclosure, HeaderButton, InputItem, Item, Note, NotesInput, Row, Section, useDebounced, NumberBox } from '../../components/Form';
 import { DateItem, PickerItem, Sheet, ValueItem } from '../../components/Sheet';
 import { Page } from '../../components/Screen';
 import { toast } from '../../components/Toast';
@@ -487,7 +487,7 @@ function Mini({ label, value, onChange }: { label: string; value: string; onChan
   return (
     <View style={{ flex: 1 }}>
       <Text style={st.miniLabel} numberOfLines={1}>{label}</Text>
-      <TextInput style={st.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted}
+      <NumberBox style={st.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted}
         keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus />
     </View>
   );

@@ -21,8 +21,7 @@ import { PlottedGroup, groupStats, inchesToMoa, pooledPrecision } from '../../li
 import { tempSensitivity } from '../../lib/ballistics/truing';
 import {
   Badge, Button, Disclosure, EmptyState, Fact, HeaderButton, headerBack, InputItem, Item, Note, NotesInput, QuickActions, Row, Section,
-  Segment, StatStrip, Table, ToggleItem, WEB_SWITCH,
-} from '../../components/Form';
+  Segment, StatStrip, Table, ToggleItem, WEB_SWITCH, NumberBox } from '../../components/Form';
 import { DateBox, OptionSheet, PickerItem } from '../../components/Sheet';
 import { Page } from '../../components/Screen';
 import { toast } from '../../components/Toast';
@@ -839,9 +838,9 @@ function LoadEditor({ isNew, initial, initialGroups, groupInit, rifles, loads, g
               {ladder.map((s, i) => (
                 <View key={s.id} style={st.ladderRow}>
                   <Text style={st.stepNum}>{i + 1}</Text>
-                  <TextInput style={st.cell} value={s.charge} onChangeText={v => updStep(s.id, 'charge', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" returnKeyType="done" />
-                  <TextInput style={st.cell} value={s.velocity} onChangeText={v => updStep(s.id, 'velocity', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="number-pad" returnKeyType="done" />
-                  <TextInput style={st.cell} value={s.group_size} onChangeText={v => updStep(s.id, 'group_size', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" returnKeyType="done" />
+                  <NumberBox style={st.cell} value={s.charge} onChangeText={v => updStep(s.id, 'charge', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" returnKeyType="done" />
+                  <NumberBox style={st.cell} value={s.velocity} onChangeText={v => updStep(s.id, 'velocity', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="number-pad" returnKeyType="done" />
+                  <NumberBox style={st.cell} value={s.group_size} onChangeText={v => updStep(s.id, 'group_size', v)} placeholder="—" placeholderTextColor={C.muted} keyboardType="decimal-pad" returnKeyType="done" />
                   <TouchableOpacity style={{ width: 28, alignItems: 'center' }} onPress={() => delStep(s.id)} hitSlop={HIT}
                     accessibilityRole="button" accessibilityLabel={`Remove charge ${i + 1}`}>
                     <Ionicons name="close-circle" size={20} color={C.muted} />
@@ -895,7 +894,7 @@ function Mini({ label, value, onChange, keyboard = 'decimal-pad' }: {
   return (
     <View style={{ flex: 1 }}>
       <Text style={st.miniLabel}>{label}</Text>
-      <TextInput style={st.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted}
+      <NumberBox style={st.miniInput} value={value} onChangeText={onChange} placeholder="—" placeholderTextColor={C.muted}
         keyboardType={keyboard} returnKeyType="done" selectTextOnFocus />
     </View>
   );

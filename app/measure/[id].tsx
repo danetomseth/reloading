@@ -82,7 +82,7 @@ export default function MeasureScreen() {
       else if (l?.distance) setDistance(l.distance);
       const rifle = l ? rifleOf(l, rs) : rs.find(r => r.id === rifleId);
       const d = bulletDiameter(l ?? {}, rifle);
-      setDia(d ? String(d) : '0.264');
+      setDia(d ? String(d) : ''); // unknown: ask rather than guess
       setLoading(false);
     })();
   }, [id, noLoad, rifleId, distParam]);
@@ -94,7 +94,10 @@ export default function MeasureScreen() {
   if (!load && !noLoad) return <EmptyState icon="alert-circle-outline" title="Load not found" />;
 
   const nShots = Math.max(1, Math.min(30, Math.round(num(shots) ?? 5)));
-  const holeDia = num(dia) ?? 0.264;
+  const diaNum = num(dia);
+  // .172 to .510 covers every rifle bullet; a wrong guess makes holes get missed
+  const diaOk = diaNum != null && diaNum >= 0.17 && diaNum <= 0.51;
+  const holeDia = diaOk ? diaNum : 0.264;
   const dist = num(distance) ?? 100;
   const unit = scopeUnit(load ? rifleOf(load, rifles) : rifles.find(r => r.id === rifleId));
   const saveToLoad = !!load && (!forSession || keep);
@@ -386,14 +389,14 @@ export default function MeasureScreen() {
 
         {!available && <Note tone="warn">{NEEDS_BUILD}</Note>}
 
-        <Section title="Group" footer="The bullet diameter sets the hole size to look for.">
+        <Section title="Group" footer={diaOk ? 'The bullet diameter sets the hole size to look for.' : 'Enter the bullet diameter in inches, such as 0.284 for 7mm. It sets the hole size to look for.'}>
           <InputItem label="Shots fired" value={shots} onChange={setShots} keyboard="number-pad" />
           <InputItem label="Distance" value={distance} onChange={setDistance} unit="yd" keyboard="number-pad" />
-          <InputItem label="Bullet diameter" value={dia} onChange={setDia} unit="in" />
+          <InputItem label="Bullet diameter" value={dia} onChange={setDia} unit="in" placeholder="0.284" />
         </Section>
 
-        <Button icon="camera" label="Take a photo" onPress={() => run('camera')} disabled={!available} />
-        <Button kind="secondary" icon="images-outline" label="Choose from your photos" onPress={() => run('library')} disabled={!available} />
+        <Button icon="camera" label="Take a photo" onPress={() => run('camera')} disabled={!available || !diaOk} />
+        <Button kind="secondary" icon="images-outline" label="Choose from your photos" onPress={() => run('library')} disabled={!available || !diaOk} />
 
         <Section title="For the best result" plain>
           <Tip icon="phone-portrait-outline" text="Hold the phone square to the target, with the grid filling most of the frame." />
