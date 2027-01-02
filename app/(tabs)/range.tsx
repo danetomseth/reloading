@@ -13,7 +13,7 @@ import { db, Load, Rifle, Session } from '../../lib/supabase';
 import { cachedList } from '../../lib/cache';
 import { SyncStatus } from '../../components/SyncStatus';
 import { C, F, HIT, R as Radius, Type, alpha, commonStyles } from '../../lib/theme';
-import { Button, Chips, EmptyState, InputItem, Note, Section, Segment, useDebounced } from '../../components/Form';
+import { Button, Chips, EmptyState, InputItem, Note, Section, Segment, useDebounced, NumberBox } from '../../components/Form';
 import { OptionSheet } from '../../components/Sheet';
 import { RifleLoadSheet, bestLoad, loadTitle } from '../../components/RifleLoadSheet';
 import { Reticle, WindDial } from '../../components/Visuals';
@@ -315,7 +315,7 @@ export default function Range() {
                 <Ionicons name="remove" size={32} color={C.text} />
               </TouchableOpacity>
               <View style={st.rangeBox}>
-                <TextInput style={st.rangeInput} value={s.range} onChangeText={v => set({ range: v.replace(/[^0-9]/g, '') })}
+                <NumberBox style={st.rangeInput} value={s.range} onChangeText={v => set({ range: v.replace(/[^0-9]/g, '') })}
                   keyboardType="number-pad" returnKeyType="done" selectTextOnFocus maxLength={4} accessibilityLabel="Range in yards" />
                 <Text style={st.rangeUnit}>yd</Text>
               </View>
@@ -340,9 +340,9 @@ export default function Range() {
                   <View style={st.windSide}>
                     <Text style={commonStyles.label}>Speed, mph</Text>
                     <View style={st.windInputs}>
-                      <TextInput style={st.windInput} value={s.windLo} onChangeText={v => set({ windLo: v })} keyboardType="decimal-pad" returnKeyType="done" selectTextOnFocus accessibilityLabel="Wind speed, low" />
+                      <NumberBox style={st.windInput} value={s.windLo} onChangeText={v => set({ windLo: v })} keyboardType="decimal-pad" returnKeyType="done" selectTextOnFocus accessibilityLabel="Wind speed, low" />
                       <Text style={st.to}>to</Text>
-                      <TextInput style={st.windInput} value={s.windHi} onChangeText={v => set({ windHi: v })} keyboardType="decimal-pad" returnKeyType="done" selectTextOnFocus accessibilityLabel="Wind speed, high" />
+                      <NumberBox style={st.windInput} value={s.windHi} onChangeText={v => set({ windHi: v })} keyboardType="decimal-pad" returnKeyType="done" selectTextOnFocus accessibilityLabel="Wind speed, high" />
                     </View>
                     <Text style={st.windDir}>{clockText(s.clock)}</Text>
                     <Text style={Type.caption}>Tap where it comes from. 12 is the target. Give a range for gusts.</Text>

@@ -57,18 +57,9 @@ const CART_DIA: Record<string, number> = {
   '308': 0.308, '338': 0.338, '375': 0.375,
 };
 
-export function matchBullet(l: Partial<Load>): Bullet | undefined {
-  const name = (l.bullet || '').toLowerCase();
-  if (!name) return undefined;
-  const wt = num(l.bullet_wt);
-  return BULLETS.find(b =>
-    name.includes(b.mfr.toLowerCase()) && name.includes(b.model.toLowerCase()) &&
-    (wt == null || Math.abs(b.weight - wt) < 0.6));
-}
-
-export function bulletDiameter(l: Partial<Load>, rifle?: Rifle | null): number | null {
-  const b = matchBullet(l);
-  if (b) return b.diameter;
+// Bore diameter from what the user typed for the cartridge: the load's
+// caliber, then the rifle's caliber, then the rifle's name.
+export function caliberDiameter(l: Partial<Load>, rifle?: Rifle | null): number | null {
   for (const src of [l.caliber, rifle?.caliber, rifle?.name]) {
     const s = String(src || '').toLowerCase();
     const dec = s.match(/(?:^|[^0-9.])0?\.(\d{3})(?![0-9])/);
@@ -77,6 +68,28 @@ export function bulletDiameter(l: Partial<Load>, rifle?: Rifle | null): number |
     if (n && CART_DIA[n[1]]) return CART_DIA[n[1]];
   }
   return null;
+}
+
+// The library bullet a load uses. The name alone is not enough: "Hornady A-Tip
+// Match" exists in several calibers, and the library may only hold the 30 cal
+// one. So a match must agree with the cartridge's diameter when that is known,
+// and without a typed weight the name must point at exactly one bullet.
+export function matchBullet(l: Partial<Load>, rifle?: Rifle | null): Bullet | undefined {
+  const name = (l.bullet || '').toLowerCase();
+  if (!name) return undefined;
+  const wt = num(l.bullet_wt);
+  const cal = caliberDiameter(l, rifle);
+  const hits = BULLETS.filter(b =>
+    name.includes(b.mfr.toLowerCase()) && name.includes(b.model.toLowerCase()) &&
+    (wt == null || Math.abs(b.weight - wt) < 0.6) &&
+    (cal == null || Math.abs(b.diameter - cal) < 0.002));
+  if (wt == null && hits.length !== 1) return undefined;
+  return hits[0];
+}
+
+// The cartridge the user typed wins over a guessed library bullet.
+export function bulletDiameter(l: Partial<Load>, rifle?: Rifle | null): number | null {
+  return caliberDiameter(l, rifle) ?? matchBullet(l, rifle)?.diameter ?? null;
 }
 
 export function rifleSetup(rifle?: Rifle | null): RifleSetup {
@@ -144,7 +157,7 @@ export function readProfile(l: Partial<Load>, rifle?: Rifle | null): BallisticPr
     const v = l.ballistics ? JSON.parse(l.ballistics) : null;
     if (v && typeof v === 'object') saved = v;
   } catch { /* unreadable profile: rebuild from the load */ }
-  const lib = matchBullet(l);
+  const lib = matchBullet(l, rifle);
   const latest = [...chronoRows(l)].reverse().find(r => num(r.velocity) != null);
   const typedBc = num(l.bullet_bc);
   let model: DragModelName = saved.model ?? (lib?.bcG7 ? 'G7' : 'G1');

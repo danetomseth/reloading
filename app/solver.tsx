@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { db, Load, Rifle } from '../lib/supabase';
 import { cachedList } from '../lib/cache';
 import { C, Type, commonStyles, F, R, alpha } from '../lib/theme';
-import { Button, Chips, Disclosure, InputItem, Note, Section, Segment, ToggleItem, useDebounced } from '../components/Form';
+import { Button, Chips, Disclosure, InputItem, Note, Section, Segment, ToggleItem, useDebounced, NumberBox } from '../components/Form';
 import { Page } from '../components/Screen';
 import { RifleLoadSheet, loadTitle } from '../components/RifleLoadSheet';
 import { BarList, LineChart } from '../components/Chart';
@@ -321,7 +321,7 @@ export default function Solver() {
           <View style={st.windSide}>
             <Text style={commonStyles.label}>Speed</Text>
             <View style={st.speedBox}>
-              <TextInput style={st.speedInput} value={env.wind} onChangeText={setE('wind')} keyboardType="decimal-pad" returnKeyType="done"
+              <NumberBox style={st.speedInput} value={env.wind} onChangeText={setE('wind')} keyboardType="decimal-pad" returnKeyType="done"
                 placeholder="0" placeholderTextColor={C.muted} selectTextOnFocus accessibilityLabel="Wind speed in miles per hour" />
               <Text style={st.speedUnit}>mph</Text>
             </View>

@@ -4,6 +4,7 @@
 import { Children, Fragment, ReactNode, isValidElement, useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, KeyboardTypeOptions, Switch, StyleProp, ViewStyle,
+  TextStyle, TextInputProps,
   ActivityIndicator, LayoutAnimation, Platform, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -106,14 +107,69 @@ export function Item({ label, sub, value, valueColor, onPress, chevron, tone, ic
 }
 
 // Label left, typed value right. Tapping anywhere on the row starts typing.
+// A tap on a short right-aligned number tends to land left of the digits, so
+// backspace does nothing and new digits go in front. Number fields therefore
+// ignore taps on the text itself: the row (or box) around them takes the tap,
+// focuses the field and puts the cursor after the last digit, every time.
+function caretToEnd(input: TextInput | null, value: string) {
+  if (!input) return;
+  const n = value.length;
+  const move = () => {
+    const el = input as unknown as { setSelection?: (a: number, b: number) => void; setSelectionRange?: (a: number, b: number) => void };
+    if (typeof el.setSelection === 'function') el.setSelection(n, n);
+    else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(n, n); // browser preview
+  };
+  // after iOS has finished placing the cursor for the focus
+  setTimeout(move, 0);
+}
+
+export function useNumberTap(keyboard: KeyboardTypeOptions | undefined, value: string, selectAllOnFocus = false) {
+  const ref = useRef<TextInput>(null);
+  const numeric = isNumeric(keyboard);
+  const tap = () => {
+    const input = ref.current;
+    if (!input) return;
+    if (!input.isFocused()) input.focus();
+    if (numeric) caretToEnd(input, value);
+  };
+  return {
+    ref, tap, numeric,
+    inputProps: {
+      pointerEvents: numeric ? ('none' as const) : undefined,
+      onFocus: () => { if (numeric && !selectAllOnFocus) caretToEnd(ref.current, value); },
+    },
+  };
+}
+
+const LAYOUT_KEYS = ['flex', 'flexGrow', 'flexShrink', 'flexBasis', 'width', 'minWidth', 'maxWidth', 'alignSelf', 'margin', 'marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'marginHorizontal', 'marginVertical'] as const;
+
+// A bare number box (table cells, big readouts) with the same tap behaviour as
+// InputItem. Drop-in for a numeric TextInput: layout from `style` moves to the
+// tap area around it, so it sits exactly where the TextInput did.
+export function NumberBox({ style, value = '', keyboardType = 'decimal-pad', selectTextOnFocus, onFocus, ...rest }: TextInputProps) {
+  const { ref, tap, inputProps } = useNumberTap(keyboardType, value, selectTextOnFocus);
+  const flat = { ...(StyleSheet.flatten(style) || {}) } as Record<string, unknown>;
+  const box: Record<string, unknown> = {};
+  for (const k of LAYOUT_KEYS) if (k in flat) { box[k] = flat[k]; delete flat[k]; }
+  return (
+    <Pressable style={box as ViewStyle} onPress={tap} accessible={false}>
+      <TextInput
+        ref={ref} style={flat as TextStyle} value={value} keyboardType={keyboardType}
+        selectTextOnFocus={selectTextOnFocus} autoCorrect={false} {...rest} {...inputProps}
+        onFocus={e => { inputProps.onFocus?.(); onFocus?.(e); }}
+      />
+    </Pressable>
+  );
+}
+
 export function InputItem({ label, value, onChange, unit, placeholder, keyboard = 'decimal-pad', autoCapitalize = 'sentences', onBlur, autoFocus, maxLength }: {
   label: string; value: string; onChange: (v: string) => void; unit?: string; placeholder?: string;
   keyboard?: KeyboardTypeOptions; autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   onBlur?: () => void; autoFocus?: boolean; maxLength?: number;
 }) {
-  const ref = useRef<TextInput>(null);
+  const { ref, tap, inputProps } = useNumberTap(keyboard, value);
   return (
-    <Pressable style={s.item} onPress={() => ref.current?.focus()} accessible={false}>
+    <Pressable style={s.item} onPress={tap} accessible={false}>
       <Text style={s.inputLabel} numberOfLines={2}>{label}</Text>
       <TextInput
         ref={ref}
@@ -123,6 +179,7 @@ export function InputItem({ label, value, onChange, unit, placeholder, keyboard 
         returnKeyType="done" onBlur={onBlur} autoFocus={autoFocus} maxLength={maxLength}
         autoCorrect={isNumeric(keyboard) ? false : undefined}
         accessibilityLabel={unit ? `${label}, ${unit}` : label}
+        {...inputProps}
       />
       {unit ? <Text style={s.unit}>{unit}</Text> : null}
     </Pressable>
@@ -293,16 +350,20 @@ export function Field({ label, value, onChange, placeholder, keyboard = 'decimal
   label: string; value: string; onChange: (v: string) => void;
   placeholder?: string; keyboard?: KeyboardTypeOptions; hint?: string;
 }) {
+  const { ref, tap, inputProps } = useNumberTap(keyboard, value);
   return (
-    <View style={s.field}>
+    <Pressable style={s.field} onPress={tap} accessible={false}>
       <Text style={commonStyles.label} numberOfLines={1}>{label}</Text>
       <TextInput
+        ref={ref}
         style={commonStyles.input} value={value} onChangeText={onChange}
         placeholder={placeholder ?? ''} placeholderTextColor={C.muted} keyboardType={keyboard}
         returnKeyType="done" autoCorrect={isNumeric(keyboard) ? false : undefined}
+        accessibilityLabel={label}
+        {...inputProps}
       />
       {hint ? <Text style={s.hint}>{hint}</Text> : null}
-    </View>
+    </Pressable>
   );
 }
 
